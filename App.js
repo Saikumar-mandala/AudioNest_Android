@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
-import { NavigationContainer } from '@react-navigation/native';
+import { NavigationContainer, useNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -19,13 +19,16 @@ import FoldersScreen from './src/screens/FoldersScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import MiniPlayer from './src/components/MiniPlayer';
 import ErrorBoundary from './src/components/ErrorBoundary';
+import { NavigationRefContext } from './src/context/NavigationContext';
 
 const Stack = createNativeStackNavigator();
 
 function Root() {
+  const navigationRef = useNavigationContainerRef();
   return (
+    <NavigationRefContext.Provider value={navigationRef}>
     <View style={styles.root}>
-      <NavigationContainer>
+      <NavigationContainer ref={navigationRef}>
         <View style={styles.nav}>
           <Stack.Navigator
             screenOptions={{
@@ -48,6 +51,7 @@ function Root() {
         <MiniPlayer />
       </NavigationContainer>
     </View>
+    </NavigationRefContext.Provider>
   );
 }
 
