@@ -1,0 +1,42 @@
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { apiFetch } from '../api';
+import { getToken, getUser, saveAuth, clearAuth } from '../authStorage';
+
+const AuthContext = createContext(null);
+
+export function AuthProvider({ children }) {
+  const [token, setToken] = useState(null);
+  const [user, setUser] = useState(null);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      const t = await getToken();
+      const u = await getUser();
+      setToken(t);
+      setUser(u);
+      setReady(true);
+    })();
+  }, []);
+
+  const login = async (email, password) => {
+    const data = await apiFetch('/api/auth/login', {
+      method: 'POST',
+      body: { email, password }
+    });
+    setToken(data.token);
+    setUser(data.user);
+    await saveAuth(data.token, data.user);
+  };
+
+  const logout = async () => {
+    setToken(null);
+    setUser(null);
+    await clearAuth();
+  };
+
+  const value = useMemo(() => ({ token, user, ready, login, logout }), [token, user, ready]);
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export const useAuth = () => useContext(AuthContext);
