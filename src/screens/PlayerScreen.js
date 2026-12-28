@@ -1,11 +1,15 @@
-import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Slider } from 'react-native';
-import { VideoView, useVideoPlayer } from 'expo-video';
+import React, { useState } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView, FlatList } from 'react-native';
+import { VideoView } from 'expo-video';
 import { usePlayer } from '../context/PlayerContext';
+import { formatTime } from '../context/PlayerContext';
+
+const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
 export default function PlayerScreen() {
   const p = usePlayer();
   const current = p.current;
+  const [showQueue, setShowQueue] = useState(false);
 
   if (!current) {
     return (
@@ -15,87 +19,134 @@ export default function PlayerScreen() {
     );
   }
 
+  const poster = current.posterSrc || current.posterUrl;
+
   return (
-    <View style={styles.container}>
+    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 20 }}>
       <View style={styles.stage}>
-        <VideoView
-          player={p.player}
-          style={styles.video}
-          contentFit="contain"
-          nativeControls={false}
-        />
+        <VideoView player={p.player} style={styles.video} contentFit="contain" nativeControls={false} />
       </View>
+
       <View style={styles.meta}>
         <Text style={styles.title}>{current.title}</Text>
-        <Text style={styles.sub}>{[current.singer, current.album].filter(Boolean).join(' • ')}</Text>
+        <Text style={styles.sub}>{[current.singer, current.album, current.languageCategory].filter(Boolean).join(' • ')}</Text>
       </View>
 
       <View style={styles.progressRow}>
         <Text style={styles.time}>{formatTime(p.currentTime)}</Text>
         <View style={styles.barWrap}>
-          {/* simple progress bar */}
           <View style={styles.barBg}>
-            <View style={[styles.barFg, { width: `${p.duration ? (p.currentTime / p.duration) * 100 : 0}%` }]} />
+            <TouchableOpacity
+              style={[styles.barFg, { width: `${p.duration ? (p.currentTime / p.duration) * 100 : 0}%` }]}
+            />
           </View>
         </View>
         <Text style={styles.time}>{formatTime(p.duration)}</Text>
       </View>
 
+      {/* seek slider via tappable bar */}
+      <View style={styles.seekRow}>
+        <TouchableOpacity style={styles.seekBtn} onPress={() => p.skip(-10)}><Text style={styles.seekText}>-10s</Text></TouchableOpacity>
+        <TouchableOpacity style={styles.seekBtn} onPress={() => p.skip(10)}><Text style={styles.seekText}>+10s</Text></TouchableOpacity>
+      </View>
+
       <View style={styles.controls}>
+        <TouchableOpacity onPress={p.toggleShuffle} style={[styles.btn, p.shuffle && styles.btnActive]}><Text style={styles.btnText}>🔀</Text></TouchableOpacity>
         <TouchableOpacity onPress={p.prev} style={styles.btn}><Text style={styles.btnText}>⏮</Text></TouchableOpacity>
-        <TouchableOpacity onPress={() => p.skip(-10)} style={styles.btn}><Text style={styles.btnText}>⏪</Text></TouchableOpacity>
+        <TouchableOpacity onPress={() => p.skip(-5)} style={styles.btn}><Text style={styles.btnText}>⏪</Text></TouchableOpacity>
         <TouchableOpacity onPress={p.togglePlay} style={[styles.btn, styles.playBtn]}>
           <Text style={styles.playText}>{p.playing ? '⏸' : '▶'}</Text>
         </TouchableOpacity>
-        <TouchableOpacity onPress={() => p.skip(10)} style={styles.btn}><Text style={styles.btnText}>⏩</Text></TouchableOpacity>
+        <TouchableOpacity onPress={() => p.skip(5)} style={styles.btn}><Text style={styles.btnText}>⏩</Text></TouchableOpacity>
         <TouchableOpacity onPress={p.next} style={styles.btn}><Text style={styles.btnText}>⏭</Text></TouchableOpacity>
+        <TouchableOpacity onPress={p.cycleRepeat} style={[styles.btn, p.repeat !== 'off' && styles.btnActive]}>
+          <Text style={styles.btnText}>{p.repeat === 'one' ? '🔂' : '🔁'}</Text>
+        </TouchableOpacity>
       </View>
 
       <View style={styles.secondary}>
-        <TouchableOpacity onPress={() => p.setVolume(Math.max(0, (p.player?.volume ?? 1) - 0.1))} style={styles.secBtn}>
+        <TouchableOpacity onPress={p.toggleMute} style={styles.secBtn}>
+          <Text style={styles.secText}>{p.muted ? 'Unmute' : 'Mute'}</Text>
+        </TouchableOpacity>
+        {RATES.map((r) => (
+          <TouchableOpacity key={r} onPress={() => p.setRate(r)} style={[styles.secBtn, p.rate === r && styles.secBtnActive]}>
+            <Text style={[styles.secText, p.rate === r && styles.secTextActive]}>{r}x</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      <View style={styles.secondary}>
+        <TouchableOpacity onPress={() => p.changeVolume(Math.max(0, p.volume - 0.1))} style={styles.secBtn}>
           <Text style={styles.secText}>Vol -</Text>
         </TouchableOpacity>
-        <TouchableOpacity onPress={() => p.setVolume(Math.min(1, (p.player?.volume ?? 1) + 0.1))} style={styles.secBtn}>
+        <Text style={styles.volText}>{Math.round(p.volume * 100)}%</Text>
+        <TouchableOpacity onPress={() => p.changeVolume(Math.min(1, p.volume + 0.1))} style={styles.secBtn}>
           <Text style={styles.secText}>Vol +</Text>
         </TouchableOpacity>
         <TouchableOpacity onPress={p.stop} style={styles.secBtn}>
           <Text style={styles.secText}>Stop</Text>
         </TouchableOpacity>
+        <TouchableOpacity onPress={() => setShowQueue((v) => !v)} style={styles.secBtn}>
+          <Text style={styles.secText}>Queue ({p.queue.length})</Text>
+        </TouchableOpacity>
       </View>
 
       {p.buffering && <Text style={styles.muted}>Buffering...</Text>}
-    </View>
+
+      {showQueue && (
+        <View style={styles.queueBox}>
+          <Text style={styles.queueTitle}>Queue</Text>
+          <FlatList
+            data={p.queue}
+            keyExtractor={(m, i) => String(m._id) + i}
+            renderItem={({ item, index }) => (
+              <View style={[styles.qItem, index === p.index && styles.qItemActive]}>
+                <Text style={styles.qText} numberOfLines={1}>{item.title}</Text>
+                <TouchableOpacity onPress={() => p.removeFromQueue(index)} style={styles.qRemove}>
+                  <Text style={styles.qRemoveText}>✕</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          />
+        </View>
+      )}
+    </ScrollView>
   );
 }
 
-// utils formatTime
-const formatTime = (s = 0) => {
-  if (!isFinite(s) || s <= 0) return '0:00';
-  const h = Math.floor(s / 3600);
-  const mm = Math.floor((s % 3600) / 60);
-  const ss = Math.floor(s % 60).toString().padStart(2, '0');
-  return h > 0 ? `${h}:${String(mm).padStart(2, '0')}:${ss}` : `${mm}:${ss}`;
-};
-
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0c0d10', padding: 16 },
-  stage: { width: '100%', aspectRatio: 16 / 9, backgroundColor: '#000', borderRadius: 12, overflow: 'hidden' },
+  container: { flex: 1, backgroundColor: '#0c0d10' },
+  stage: { width: '100%', aspectRatio: 16 / 9, backgroundColor: '#000' },
   video: { width: '100%', height: '100%' },
-  meta: { marginTop: 16 },
+  meta: { padding: 16 },
   title: { color: '#fff', fontSize: 20, fontWeight: '700' },
   sub: { color: '#9ca3af', marginTop: 4 },
-  progressRow: { flexDirection: 'row', alignItems: 'center', marginTop: 16, gap: 8 },
+  progressRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 8 },
   time: { color: '#9ca3af', fontSize: 12, width: 40 },
   barWrap: { flex: 1 },
-  barBg: { height: 4, backgroundColor: '#2a2b31', borderRadius: 2 },
-  barFg: { height: 4, backgroundColor: '#7c3aed', borderRadius: 2 },
-  controls: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 12, marginTop: 20 },
-  btn: { padding: 10 },
-  btnText: { color: '#fff', fontSize: 22 },
-  playBtn: { width: 64, height: 64, borderRadius: 32, backgroundColor: '#7c3aed', alignItems: 'center', justifyContent: 'center' },
-  playText: { color: '#fff', fontSize: 26 },
-  secondary: { flexDirection: 'row', justifyContent: 'center', gap: 10, marginTop: 16 },
-  secBtn: { paddingHorizontal: 14, paddingVertical: 8, backgroundColor: '#1a1b20', borderRadius: 8, borderWidth: 1, borderColor: '#2a2b31' },
+  barBg: { height: 6, backgroundColor: '#2a2b31', borderRadius: 3 },
+  barFg: { height: 6, backgroundColor: '#7c3aed', borderRadius: 3 },
+  seekRow: { flexDirection: 'row', justifyContent: 'center', gap: 12, marginTop: 8 },
+  seekBtn: { paddingHorizontal: 14, paddingVertical: 6, backgroundColor: '#1a1b20', borderRadius: 8, borderWidth: 1, borderColor: '#2a2b31' },
+  seekText: { color: '#fff', fontSize: 12 },
+  controls: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6, marginTop: 16, flexWrap: 'wrap' },
+  btn: { padding: 8 },
+  btnActive: { backgroundColor: '#7c3aed33', borderRadius: 8 },
+  btnText: { color: '#fff', fontSize: 20 },
+  playBtn: { width: 60, height: 60, borderRadius: 30, backgroundColor: '#7c3aed', alignItems: 'center', justifyContent: 'center' },
+  playText: { color: '#fff', fontSize: 24 },
+  secondary: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, marginTop: 12, flexWrap: 'wrap', paddingHorizontal: 12 },
+  secBtn: { paddingHorizontal: 10, paddingVertical: 6, backgroundColor: '#1a1b20', borderRadius: 8, borderWidth: 1, borderColor: '#2a2b31' },
+  secBtnActive: { backgroundColor: '#7c3aed', borderColor: '#7c3aed' },
   secText: { color: '#fff', fontSize: 12 },
-  muted: { color: '#9ca3af', textAlign: 'center', marginTop: 12 }
+  secTextActive: { fontWeight: '600' },
+  volText: { color: '#9ca3af', fontSize: 12 },
+  muted: { color: '#9ca3af', textAlign: 'center', marginTop: 12 },
+  queueBox: { margin: 16, backgroundColor: '#1a1b20', borderRadius: 12, padding: 12, maxHeight: 300 },
+  queueTitle: { color: '#fff', fontWeight: '700', marginBottom: 8 },
+  qItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#2a2b31' },
+  qItemActive: { backgroundColor: '#7c3aed22' },
+  qText: { color: '#fff', flex: 1, fontSize: 13 },
+  qRemove: { padding: 4 },
+  qRemoveText: { color: '#9ca3af' }
 });

@@ -20,13 +20,15 @@ export function AuthProvider({ children }) {
   }, []);
 
   const login = async (email, password) => {
-    const data = await apiFetch('/api/auth/login', {
-      method: 'POST',
-      body: { email, password }
-    });
+    const data = await apiFetch('/api/auth/login', { method: 'POST', body: { email, password } });
     setToken(data.token);
     setUser(data.user);
     await saveAuth(data.token, data.user);
+  };
+
+  const register = async (email, password) => {
+    await apiFetch('/api/auth/register', { method: 'POST', body: { email, password } });
+    await login(email, password);
   };
 
   const logout = async () => {
@@ -35,7 +37,7 @@ export function AuthProvider({ children }) {
     await clearAuth();
   };
 
-  const value = useMemo(() => ({ token, user, ready, login, logout }), [token, user, ready]);
+  const value = useMemo(() => ({ token, user, ready, login, register, logout, isAdmin: user?.role === 'admin' }), [token, user, ready]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

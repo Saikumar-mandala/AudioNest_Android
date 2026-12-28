@@ -1,73 +1,102 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import {
-  View, Text, FlatList, TextInput, TouchableOpacity, Image,
-  StyleSheet, ActivityIndicator
+  View, Text, FlatList, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, ScrollView
 } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { usePlayer } from '../context/PlayerContext';
 import { apiFetch } from '../api';
-import { STREAM_URL } from '../config';
+import MediaCard from '../components/MediaCard';
+import Select from '../components/Select';
 
-const KINDS = [{ v: '', l: 'All' }, { v: 'audio', l: 'Audio' }, { v: 'video', l: 'Video' }, { v: 'image', l: 'Image' }];
+const KINDS = [{ value: '', label: 'All types' }, { value: 'audio', label: 'Audio' }, { value: 'video', label: 'Video' }, { value: 'image', label: 'Image' }];
+const SORTS = [
+  { value: 'newest', label: 'Newest first' },
+  { value: 'oldest', label: 'Oldest first' },
+  { value: 'title', label: 'Title A-Z' },
+  { value: 'size', label: 'Largest first' },
+  { value: 'plays', label: 'Most played' },
+  { value: 'rating_desc', label: 'Top rated' }
+];
+
+function uniq(arr) { return [...new Set(arr.filter((v) => v !== undefined && v !== null && String(v).trim() !== ''))].sort(); }
 
 export default function HomeScreen({ navigation }) {
-  const { user, ready } = useAuth();
+  const { user, ready, isAdmin } = useAuth();
   const player = usePlayer();
   const [items, setItems] = useState([]);
+  const [folders, setFolders] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+
   const [q, setQ] = useState('');
   const [kind, setKind] = useState('');
+  const [folder, setFolder] = useState('');
+  const [album, setAlbum] = useState('');
+  const [singer, setSinger] = useState('');
+  const [tag, setTag] = useState('');
+  const [year, setYear] = useState('');
+  const [composer, setComposer] = useState('');
+  const [sort, setSort] = useState('newest');
+  const [showFilters, setShowFilters] = useState(false);
+
+  const load = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const params = {};
+      if (q) params.q = q;
+      if (kind) params.kind = kind;
+      if (folder === 'none') params.folder = 'none';
+      else if (folder) params.folder = folder;
+      if (album) params.album = album;
+      if (singer) params.singer = singer;
+      if (tag) params.tag = tag;
+      if (year) params.year = year;
+      if (composer) params.composer = composer;
+      if (sort) params.sort = sort;
+      const [media, fl] = await Promise.all([
+        apiFetch('/api/media', { params }),
+        apiFetch('/api/folders').catch(() => [])
+      ]);
+      setItems(Array.isArray(media) ? media : media?.items || []);
+      setFolders(Array.isArray(fl) ? fl : []);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (!ready) return;
-    let mounted = true;
-    setLoading(true);
-    setError(null);
-    apiFetch('/api/media')
-      .then((data) => {
-        if (!mounted) return;
-        setItems(Array.isArray(data) ? data : data?.items || []);
-      })
-      .catch((e) => { if (mounted) setError(e.message); })
-      .finally(() => { if (mounted) setLoading(false); });
-    return () => { mounted = false; };
-  }, [ready]);
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, kind, folder, album, singer, tag, year, composer, sort]);
 
-  const filtered = useMemo(() => {
-    let list = [...items];
-    const needle = q.trim().toLowerCase();
-    if (needle) {
-      list = list.filter((m) => {
-        const hay = [m.title, m.singer, m.album, m.musicDirector, ...(m.tags || [])].filter(Boolean).join(' ').toLowerCase();
-        return hay.includes(needle);
-      });
-    }
-    if (kind) list = list.filter((m) => m.kind === kind);
-    list.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
-    return list;
-  }, [items, q, kind]);
+  // search debounce-ish: reload on q change
+  useEffect(() => {
+    if (!ready) return;
+    const t = setTimeout(() => load(), 400);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q]);
+
+  const albums = useMemo(() => uniq(items.map((m) => m.album)), [items]);
+  const singers = useMemo(() => uniq(items.map((m) => m.singer)), [items]);
+  const tags = useMemo(() => uniq(items.flatMap((m) => (Array.isArray(m.tags) ? m.tags : []))), [items]);
+  const years = useMemo(() => uniq(items.map((m) => m.year)), [items]);
+  const composers = useMemo(() => uniq(items.map((m) => m.musicDirector)), [items]);
+
+  const hasFilters = q || kind || folder || album || singer || tag || year || composer;
 
   const play = (m) => {
-    player.playItem(m, filtered);
+    player.playItem(m, items);
     navigation.navigate('Player');
   };
 
-  const renderItem = ({ item }) => {
-    const poster = item.posterSrc || item.posterUrl;
-    return (
-      <TouchableOpacity style={styles.card} onPress={() => play(item)}>
-        {poster ? (
-          <Image source={{ uri: poster }} style={styles.poster} />
-        ) : (
-          <View style={[styles.poster, styles.posterFallback]}>
-            <Text style={styles.fallbackIcon}>{item.kind === 'video' ? '🎬' : item.kind === 'audio' ? '🎵' : '🖼️'}</Text>
-          </View>
-        )}
-        <Text style={styles.title} numberOfLines={1}>{item.title}</Text>
-        <Text style={styles.sub} numberOfLines={1}>{[item.singer, item.album].filter(Boolean).join(' • ') || 'No metadata'}</Text>
-      </TouchableOpacity>
-    );
+  const clearFilters = () => {
+    setQ(''); setKind(''); setFolder(''); setAlbum(''); setSinger('');
+    setTag(''); setYear(''); setComposer(''); setSort('newest');
   };
 
   if (!ready) {
@@ -78,32 +107,60 @@ export default function HomeScreen({ navigation }) {
     <View style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.h1}>Your music</Text>
-        <Text style={styles.p}>Everyone can listen.</Text>
+        <Text style={styles.p}>Everyone can listen. Pick up where the library left off.</Text>
         <View style={styles.row}>
-          <TextInput
-            style={styles.search}
-            placeholder="Search title, singer, album..."
-            placeholderTextColor="#8a8f98"
-            value={q}
-            onChangeText={setQ}
-          />
+          <TextInput style={styles.search} placeholder="Search title, singer, album..." placeholderTextColor="#8a8f98" value={q} onChangeText={setQ} />
         </View>
-        <View style={styles.chips}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}>
           {KINDS.map((k) => (
-            <TouchableOpacity
-              key={k.v}
-              style={[styles.chip, kind === k.v && styles.chipActive]}
-              onPress={() => setKind(k.v)}
-            >
-              <Text style={[styles.chipText, kind === k.v && styles.chipTextActive]}>{k.l}</Text>
+            <TouchableOpacity key={k.value} style={[styles.chip, kind === k.value && styles.chipActive]} onPress={() => setKind(k.value)}>
+              <Text style={[styles.chipText, kind === k.value && styles.chipTextActive]}>{k.label}</Text>
             </TouchableOpacity>
           ))}
-          {!user && (
-            <TouchableOpacity style={styles.chip} onPress={() => navigation.navigate('Login')}>
-              <Text style={styles.chipText}>Sign in</Text>
+          <TouchableOpacity style={styles.chip} onPress={() => setShowFilters((v) => !v)}>
+            <Text style={styles.chipText}>Filters {hasFilters ? `(${items.length})` : ''}</Text>
+          </TouchableOpacity>
+          {hasFilters && (
+            <TouchableOpacity style={styles.chip} onPress={clearFilters}>
+              <Text style={styles.chipText}>Clear</Text>
             </TouchableOpacity>
           )}
-        </View>
+          {isAdmin && (
+            <TouchableOpacity style={styles.chip} onPress={() => navigation.navigate('Upload')}>
+              <Text style={styles.chipText}>Upload</Text>
+            </TouchableOpacity>
+          )}
+          {!user && (
+            <>
+              <TouchableOpacity style={styles.chip} onPress={() => navigation.navigate('Login')}>
+                <Text style={styles.chipText}>Sign in</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.chip} onPress={() => navigation.navigate('Register')}>
+                <Text style={styles.chipText}>Sign up</Text>
+              </TouchableOpacity>
+            </>
+          )}
+          {isAdmin && (
+            <TouchableOpacity style={styles.chip} onPress={() => navigation.navigate('Folders')}>
+              <Text style={styles.chipText}>Folders</Text>
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity style={styles.chip} onPress={() => navigation.navigate('Library')}>
+            <Text style={styles.chipText}>Library</Text>
+          </TouchableOpacity>
+        </ScrollView>
+
+        {showFilters && (
+          <View style={styles.filters}>
+            <Select value={folder} onChange={setFolder} options={[{ value: '', label: 'All folders' }, { value: 'none', label: 'Main folder only' }, ...folders.map((f) => ({ value: f._id, label: f.name }))]} />
+            <Select value={album} onChange={setAlbum} options={[{ value: '', label: 'All albums' }, ...albums.map((a) => ({ value: a, label: a }))]} />
+            <Select value={singer} onChange={setSinger} options={[{ value: '', label: 'All singers' }, ...singers.map((s) => ({ value: s, label: s }))]} />
+            <Select value={tag} onChange={setTag} options={[{ value: '', label: 'All tags' }, ...tags.map((t) => ({ value: t, label: t }))]} />
+            <Select value={year} onChange={setYear} options={[{ value: '', label: 'All years' }, ...years.map((y) => ({ value: y, label: String(y) }))]} />
+            <Select value={composer} onChange={setComposer} options={[{ value: '', label: 'All composers' }, ...composers.map((c) => ({ value: c, label: c }))]} />
+            <Select value={sort} onChange={setSort} options={SORTS} />
+          </View>
+        )}
       </View>
 
       {loading ? (
@@ -112,9 +169,9 @@ export default function HomeScreen({ navigation }) {
         <View style={styles.center}><Text style={styles.err}>{error}</Text></View>
       ) : (
         <FlatList
-          data={filtered}
+          data={items}
           keyExtractor={(m) => String(m._id)}
-          renderItem={renderItem}
+          renderItem={({ item }) => <MediaCard item={item} onPress={() => play(item)} onEdit={isAdmin ? () => navigation.navigate('EditMedia', { id: item._id, item }) : undefined} />}
           numColumns={2}
           contentContainerStyle={styles.grid}
           ListEmptyComponent={<Text style={styles.muted}>No media yet.</Text>}
@@ -130,23 +187,15 @@ const styles = StyleSheet.create({
   h1: { fontSize: 28, fontWeight: '800', color: '#fff' },
   p: { color: '#9ca3af', marginTop: 4 },
   row: { marginTop: 12 },
-  search: {
-    backgroundColor: '#1a1b20', color: '#fff', borderRadius: 10,
-    paddingHorizontal: 14, paddingVertical: 10, borderWidth: 1, borderColor: '#2a2b31'
-  },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
-  chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: '#1a1b20', borderWidth: 1, borderColor: '#2a2b31' },
+  search: { backgroundColor: '#1a1b20', color: '#fff', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10, borderWidth: 1, borderColor: '#2a2b31' },
+  chipRow: { marginTop: 12 },
+  chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: '#1a1b20', borderWidth: 1, borderColor: '#2a2b31', marginRight: 8 },
   chipActive: { backgroundColor: '#7c3aed', borderColor: '#7c3aed' },
   chipText: { color: '#9ca3af', fontSize: 12 },
   chipTextActive: { color: '#fff', fontWeight: '600' },
+  filters: { marginTop: 12, gap: 8 },
   grid: { padding: 8 },
-  card: { flex: 1, margin: 6, minWidth: 0 },
-  poster: { width: '100%', aspectRatio: 1, borderRadius: 16, backgroundColor: '#1a1b20' },
-  posterFallback: { alignItems: 'center', justifyContent: 'center' },
-  fallbackIcon: { fontSize: 40 },
-  title: { color: '#fff', fontWeight: '600', marginTop: 6, fontSize: 13 },
-  sub: { color: '#9ca3af', fontSize: 11, marginTop: 2 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  muted: { color: '#9ca3af', marginTop: 8 },
+  muted: { color: '#9ca3af', marginTop: 8, textAlign: 'center' },
   err: { color: '#f87171' }
 });

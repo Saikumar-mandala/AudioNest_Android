@@ -1,8 +1,18 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useVideoPlayer, useVideoPlayerStatus } from 'expo-video';
+import { apiFetch } from '../api';
 import { STREAM_URL } from '../config';
 
 const PlayerContext = createContext(null);
+
+const SETTINGS_KEY = 'an:player:settings';
+const posKey = (id) => `an:pos:${id}`;
+
+function loadSettings() {
+  // sync-ish: read cached; actual load in effect
+  return {};
+}
 
 export function PlayerProvider({ children }) {
   const player = useVideoPlayer(null);
@@ -12,36 +22,117 @@ export function PlayerProvider({ children }) {
   const [index, setIndex] = useState(-1);
   const [current, setCurrent] = useState(null);
 
-  const S = useRef({});
-  S.current = { queue, index, current };
+  const [volume, setVolumeState] = useState(1);
+  const [muted, setMutedState] = useState(false);
+  const [rate, setRateState] = useState(1);
+  const [shuffle, setShuffle] = useState(false);
+  const [repeat, setRepeat] = useState('off'); // off | all | one
+  const [captionsOn, setCaptionsOn] = useState(false);
 
-  // Load track into player when current changes.
+  const S = useRef({});
+  S.current = { queue, index, current, repeat, shuffle, volume, muted, rate };
+
+  // Load settings
+  useEffect(() => {
+    (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(SETTINGS_KEY);
+        const s = raw ? JSON.parse(raw) : {};
+        if (typeof s.volume === 'number') setVolumeState(s.volume);
+        if (typeof s.muted === 'boolean') setMutedState(s.muted);
+        if (typeof s.rate === 'number') setRateState(s.rate);
+        if (typeof s.shuffle === 'boolean') setShuffle(s.shuffle);
+        if (['off', 'all', 'one'].includes(s.repeat)) setRepeat(s.repeat);
+      } catch {}
+    })();
+  }, []);
+
+  // Persist settings
+  useEffect(() => {
+    AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify({ volume, muted, rate, shuffle, repeat })).catch(() => {});
+  }, [volume, muted, rate, shuffle, repeat]);
+
+  // Apply volume/rate to player
+  useEffect(() => {
+    try {
+      player.volume = volume;
+      player.muted = muted;
+      player.playbackRate = rate;
+    } catch {}
+  }, [volume, muted, rate, current?._id]);
+
+  const savePosNow = async () => {
+    const c = S.current.current;
+    if (!player || !c) return;
+    const t = player.currentTime || 0;
+    const d = player.duration || 0;
+    if (t > 5 && d && t < d - 3) {
+      try { await AsyncStorage.setItem(posKey(c._id), String(t)); } catch {}
+    }
+  };
+
+  // Load track
   useEffect(() => {
     if (!current) {
       try { player.pause(); } catch {}
       return;
     }
-    try {
-      player.replace(STREAM_URL(current._id));
-      player.play();
-    } catch (e) {
-      console.warn('player load failed', e);
+    (async () => {
+      try {
+        player.replace(STREAM_URL(current._id));
+        // restore position
+        const saved = Number(await AsyncStorage.getItem(posKey(current._id)) || 0);
+        // wait a tick for metadata
+        setTimeout(() => {
+          try {
+            if (saved > 5) player.seekTo(saved);
+            player.play();
+          } catch {}
+        }, 300);
+      } catch (e) {
+        console.warn('player load failed', e);
+      }
+    })();
+    // count play
+    if (current?._id) {
+      apiFetch(`/api/media/${current._id}/play`, { method: 'POST' }).catch(() => {});
     }
   }, [current?._id]);
 
-  const playItem = (item, list) => {
+  const pickNextIndex = (auto = true) => {
+    const { queue: q, index: i, repeat: r, shuffle: sh } = S.current;
+    if (!q.length) return -1;
+    if (auto && r === 'one') return i;
+    if (sh && q.length > 1) {
+      let n = i;
+      while (n === i) n = Math.floor(Math.random() * q.length);
+      return n;
+    }
+    const n = i + 1;
+    if (n < q.length) return n;
+    if (r === 'all') return 0;
+    return -1;
+  };
+
+  const playItem = (item, list, opts = {}) => {
     const q = list && list.length ? [...list] : [item];
     let i = q.findIndex((x) => x._id === item._id);
     if (i === -1) { q.unshift(item); i = 0; }
+    if (opts.shuffle && q.length > 1) {
+      const rest = q.filter((_, k) => k !== i).sort(() => Math.random() - 0.5);
+      q.splice(0, q.length, item, ...rest);
+      i = 0;
+    }
     S.current.queue = q;
     setQueue(q);
     setIndex(i);
     setCurrent(q[i]);
   };
 
-  const playAll = (items) => {
+  const playAll = (items, opts = {}) => {
     const q = [...(items || [])];
     if (!q.length) return;
+    if (opts.shuffle) q.sort(() => Math.random() - 0.5);
     S.current.queue = q;
     setQueue(q);
     setIndex(0);
@@ -49,23 +140,27 @@ export function PlayerProvider({ children }) {
   };
 
   const next = () => {
-    const { queue: q, index: i } = S.current;
-    if (!q.length) return;
-    const n = i + 1;
-    if (n < q.length) {
+    const n = pickNextIndex(false);
+    if (n >= 0) {
       setIndex(n);
-      setCurrent(q[n]);
+      setCurrent(S.current.queue[n]);
     }
   };
 
   const prev = () => {
-    const { queue: q, index: i } = S.current;
-    if (!q.length) return;
     if ((player.currentTime || 0) > 3) {
-      player.seekTo(0);
+      try { player.seekTo(0); } catch {}
       return;
     }
-    const n = Math.max(0, i - 1);
+    const { queue: q, index: i, repeat: r, shuffle: sh } = S.current;
+    if (!q.length) return;
+    let n = i - 1;
+    if (sh && q.length > 1) {
+      n = i;
+      while (n === i) n = Math.floor(Math.random() * q.length);
+    } else if (n < 0) {
+      n = r === 'all' ? q.length - 1 : 0;
+    }
     setIndex(n);
     setCurrent(q[n]);
   };
@@ -82,18 +177,98 @@ export function PlayerProvider({ children }) {
 
   const skip = (s) => seekTo((player.currentTime || 0) + s);
 
-  const setVolume = (v) => {
+  const changeVolume = (v) => {
     const vol = Math.max(0, Math.min(1, v));
-    player.volume = vol;
-    player.muted = vol === 0;
+    try { player.volume = vol; player.muted = vol === 0; } catch {}
+    setVolumeState(vol);
+    setMutedState(vol === 0);
   };
 
-  const stop = () => {
+  const toggleMute = () => {
+    const nextMuted = !S.current.muted;
+    try { player.muted = nextMuted; } catch {}
+    setMutedState(nextMuted);
+  };
+
+  const setRate = (r) => {
+    try { player.playbackRate = r; } catch {}
+    setRateState(r);
+  };
+
+  const cycleRepeat = () => {
+    setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'));
+  };
+
+  const toggleShuffle = () => setShuffle((s) => !s);
+
+  const playNext = (item) => {
+    const q = [...S.current.queue];
+    if (!q.length || !S.current.current) {
+      playItem(item, [item]);
+      return;
+    }
+    const at = S.current.index + 1;
+    q.splice(at, 0, item);
+    S.current.queue = q;
+    setQueue(q);
+  };
+
+  const addToQueue = (item) => {
+    const q = [...S.current.queue];
+    if (!q.length || !S.current.current) {
+      playItem(item, [item]);
+      return;
+    }
+    q.push(item);
+    S.current.queue = q;
+    setQueue(q);
+  };
+
+  const removeFromQueue = (i) => {
+    const q = [...S.current.queue];
+    if (i < 0 || i >= q.length) return;
+    const curIndex = S.current.index;
+    const wasCurrent = i === curIndex;
+    q.splice(i, 1);
+    S.current.queue = q;
+    setQueue(q);
+    if (!q.length) {
+      stop();
+      return;
+    }
+    if (i < curIndex) {
+      const ni = curIndex - 1;
+      S.current.index = ni;
+      setIndex(ni);
+    } else if (wasCurrent) {
+      const ni = Math.min(i, q.length - 1);
+      setIndex(ni);
+      setCurrent(q[ni]);
+    }
+  };
+
+  const stop = async () => {
+    await savePosNow();
     try { player.pause(); } catch {}
     setQueue([]);
     setIndex(-1);
     setCurrent(null);
   };
+
+  // Auto-next on finish: poll status
+  useEffect(() => {
+    if (status?.didJustFinish) {
+      if (S.current.repeat === 'one') {
+        try { player.replay(); } catch { player.play(); }
+        return;
+      }
+      const n = pickNextIndex(false);
+      if (n === -1) return;
+      setIndex(n);
+      setCurrent(S.current.queue[n]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status?.didJustFinish]);
 
   const value = useMemo(() => ({
     player,
@@ -102,10 +277,22 @@ export function PlayerProvider({ children }) {
     currentTime: status?.currentTime ?? 0,
     duration: status?.duration ?? 0,
     buffering: status?.isBuffering ?? false,
-    playItem, playAll, next, prev, togglePlay, seekTo, skip, setVolume, stop
-  }), [player, queue, index, current, status]);
+    volume, muted, rate, shuffle, repeat, captionsOn,
+    playItem, playAll, playNext, addToQueue, removeFromQueue,
+    next, prev, togglePlay, seekTo, skip,
+    changeVolume, toggleMute, setRate, cycleRepeat, toggleShuffle,
+    setCaptionsOn, stop, savePosNow
+  }), [player, queue, index, current, status, volume, muted, rate, shuffle, repeat, captionsOn]);
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;
 }
 
 export const usePlayer = () => useContext(PlayerContext);
+
+export const formatTime = (s = 0) => {
+  if (!isFinite(s) || s <= 0) return '0:00';
+  const h = Math.floor(s / 3600);
+  const mm = Math.floor((s % 3600) / 60);
+  const ss = Math.floor(s % 60).toString().padStart(2, '0');
+  return h > 0 ? `${h}:${String(mm).padStart(2, '0')}:${ss}` : `${mm}:${ss}`;
+};

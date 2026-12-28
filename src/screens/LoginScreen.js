@@ -46,6 +46,9 @@ export default function LoginScreen({ navigation }) {
       <TouchableOpacity style={styles.btn} onPress={submit} disabled={loading}>
         {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.btnText}>Sign in</Text>}
       </TouchableOpacity>
+      <TouchableOpacity onPress={() => navigation.navigate('Register')} style={{ marginTop: 16 }}>
+        <Text style={{ color: '#7c3aed', textAlign: 'center' }}>Create an account</Text>
+      </TouchableOpacity>
     </View>
   );
 }
