@@ -13,9 +13,11 @@ const SORTS = [
   { value: 'newest', label: 'Newest first' },
   { value: 'oldest', label: 'Oldest first' },
   { value: 'title', label: 'Title A-Z' },
-  { value: 'size', label: 'Largest first' },
   { value: 'plays', label: 'Most played' },
-  { value: 'rating_desc', label: 'Top rated' }
+  { value: 'plays_asc', label: 'Least played' },
+  { value: 'rating_desc', label: 'Top rated' },
+  { value: 'rating_asc', label: 'Low rated' },
+  { value: 'last_played', label: 'Recently played' }
 ];
 
 function uniq(arr) { return [...new Set(arr.filter((v) => v !== undefined && v !== null && String(v).trim() !== ''))].sort(); }

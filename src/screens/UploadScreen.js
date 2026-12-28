@@ -11,9 +11,11 @@ export default function UploadScreen({ navigation }) {
   const { isAdmin } = useAuth();
   const [file, setFile] = useState(null);
   const [poster, setPoster] = useState(null);
+  const [captions, setCaptions] = useState(null);
   const [title, setTitle] = useState('');
   const [singer, setSinger] = useState('');
   const [album, setAlbum] = useState('');
+  const [composer, setComposer] = useState('');
   const [year, setYear] = useState('');
   const [languageCategory, setLanguageCategory] = useState('');
   const [tags, setTags] = useState('');
@@ -39,6 +41,13 @@ export default function UploadScreen({ navigation }) {
     if (a) setPoster(a);
   };
 
+  const pickCaptions = async () => {
+    const res = await DocumentPicker.getDocumentAsync({ type: ['text/vtt', 'application/x-subrip', '*/*'] });
+    if (res.canceled) return;
+    const a = res.assets?.[0];
+    if (a) setCaptions(a);
+  };
+
   const submit = async () => {
     if (!file) { setError('Pick a file first'); return; }
     setLoading(true);
@@ -48,9 +57,11 @@ export default function UploadScreen({ navigation }) {
       const form = new FormData();
       form.append('file', { uri: file.uri, name: file.name, type: file.mimeType || 'application/octet-stream' });
       if (poster) form.append('poster', { uri: poster.uri, name: poster.fileName || 'poster.jpg', type: poster.mimeType || 'image/jpeg' });
+      if (captions) form.append('captions', { uri: captions.uri, name: captions.name, type: captions.mimeType || 'text/vtt' });
       if (title) form.append('title', title);
       if (singer) form.append('singer', singer);
       if (album) form.append('album', album);
+      if (composer) form.append('musicDirector', composer);
       if (year) form.append('year', year);
       if (languageCategory) form.append('languageCategory', languageCategory);
       if (tags) tags.split(',').map((t) => t.trim()).filter(Boolean).forEach((t) => form.append('tags', t));
@@ -66,7 +77,7 @@ export default function UploadScreen({ navigation }) {
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(data?.error || 'Upload failed');
       setSuccess('Uploaded: ' + (data.title || ''));
-      setFile(null); setPoster(null); setTitle(''); setSinger(''); setAlbum(''); setYear(''); setTags('');
+      setFile(null); setPoster(null); setCaptions(null); setTitle(''); setSinger(''); setAlbum(''); setComposer(''); setYear(''); setTags('');
     } catch (e) {
       setError(e.message);
     } finally {
@@ -85,11 +96,15 @@ export default function UploadScreen({ navigation }) {
       <TouchableOpacity style={styles.pickBtn} onPress={pickPoster}>
         <Text style={styles.pickText}>{poster ? 'Poster selected' : 'Pick poster (optional)'}</Text>
       </TouchableOpacity>
+      <TouchableOpacity style={styles.pickBtn} onPress={pickCaptions}>
+        <Text style={styles.pickText}>{captions ? captions.name : 'Pick captions .vtt (optional)'}</Text>
+      </TouchableOpacity>
       {poster && <Image source={{ uri: poster.uri }} style={styles.posterPreview} />}
 
       <TextInput style={styles.input} placeholder="Title" value={title} onChangeText={setTitle} placeholderTextColor="#8a8f98" />
       <TextInput style={styles.input} placeholder="Singer" value={singer} onChangeText={setSinger} placeholderTextColor="#8a8f98" />
       <TextInput style={styles.input} placeholder="Album" value={album} onChangeText={setAlbum} placeholderTextColor="#8a8f98" />
+      <TextInput style={styles.input} placeholder="Composer / Music director" value={composer} onChangeText={setComposer} placeholderTextColor="#8a8f98" />
       <TextInput style={styles.input} placeholder="Year" value={year} onChangeText={setYear} placeholderTextColor="#8a8f98" keyboardType="numeric" />
       <Text style={styles.label}>Language</Text>
       <View style={styles.chips}>
