@@ -1,15 +1,28 @@
-import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView, FlatList } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView, FlatList, Image } from 'react-native';
 import { VideoView } from 'expo-video';
 import { usePlayer } from '../context/PlayerContext';
+import { useAuth } from '../context/AuthContext';
 import { formatTime } from '../context/PlayerContext';
 
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
-export default function PlayerScreen() {
+export default function PlayerScreen({ navigation }) {
   const p = usePlayer();
+  const { isAdmin } = useAuth();
   const current = p.current;
   const [showQueue, setShowQueue] = useState(false);
+  const [tracks, setTracks] = useState([]);
+  const [trackOpen, setTrackOpen] = useState(false);
+
+  useEffect(() => {
+    const update = () => {
+      try { setTracks(p.player?.availableSubtitleTracks || []); } catch { setTracks([]); }
+    };
+    update();
+    const sub = p.player?.addListener?.('availableSubtitleTracksChange', update);
+    return () => { try { sub?.remove(); } catch {} };
+  }, [p.player, current?._id]);
 
   if (!current) {
     return (
@@ -24,12 +37,22 @@ export default function PlayerScreen() {
   return (
     <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 20 }}>
       <View style={styles.stage}>
-        <VideoView player={p.player} style={styles.video} contentFit="contain" nativeControls={false} />
+        {current.kind === 'image' ? (
+          <Image source={{ uri: current.posterSrc || current.posterUrl || p.player?.source }} style={styles.video} resizeMode="contain" />
+        ) : (
+          <VideoView player={p.player} style={styles.video} contentFit="contain" nativeControls={false} />
+        )}
       </View>
 
       <View style={styles.meta}>
         <Text style={styles.title}>{current.title}</Text>
         <Text style={styles.sub}>{[current.singer, current.album, current.languageCategory].filter(Boolean).join(' • ')}</Text>
+        {current.rating ? <Text style={styles.sub}>Rating: {current.rating}/5</Text> : null}
+        {isAdmin && (
+          <TouchableOpacity onPress={() => navigation.navigate('EditMedia', { id: current._id, item: current })} style={styles.editLink}>
+            <Text style={styles.editLinkText}>Edit this item</Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       <View style={styles.progressRow}>
@@ -54,7 +77,7 @@ export default function PlayerScreen() {
         <TouchableOpacity onPress={p.toggleShuffle} style={[styles.btn, p.shuffle && styles.btnActive]}><Text style={styles.btnText}>🔀</Text></TouchableOpacity>
         <TouchableOpacity onPress={p.prev} style={styles.btn}><Text style={styles.btnText}>⏮</Text></TouchableOpacity>
         <TouchableOpacity onPress={() => p.skip(-5)} style={styles.btn}><Text style={styles.btnText}>⏪</Text></TouchableOpacity>
-        <TouchableOpacity onPress={p.togglePlay} style={[styles.btn, styles.playBtn]}>
+        <TouchableOpacity onPress={p.togglePlay} style={[styles.btn, styles.playBtn]} hasTVPreferredFocus focusable>
           <Text style={styles.playText}>{p.playing ? '⏸' : '▶'}</Text>
         </TouchableOpacity>
         <TouchableOpacity onPress={() => p.skip(5)} style={styles.btn}><Text style={styles.btnText}>⏩</Text></TouchableOpacity>
@@ -89,6 +112,17 @@ export default function PlayerScreen() {
         <TouchableOpacity onPress={() => setShowQueue((v) => !v)} style={styles.secBtn}>
           <Text style={styles.secText}>Queue ({p.queue.length})</Text>
         </TouchableOpacity>
+      </View>
+
+      <View style={styles.secondary}>
+        <TouchableOpacity onPress={() => { try { p.player.subtitleTrack = null; } catch {} }} style={styles.secBtn}>
+          <Text style={styles.secText}>CC Off</Text>
+        </TouchableOpacity>
+        {tracks.map((t, i) => (
+          <TouchableOpacity key={i} onPress={() => { try { p.player.subtitleTrack = t; } catch {} }} style={styles.secBtn}>
+            <Text style={styles.secText}>{t.language || t.label || t.name || `Track ${i + 1}`}</Text>
+          </TouchableOpacity>
+        ))}
       </View>
 
       {p.buffering && <Text style={styles.muted}>Buffering...</Text>}
@@ -142,6 +176,8 @@ const styles = StyleSheet.create({
   secTextActive: { fontWeight: '600' },
   volText: { color: '#9ca3af', fontSize: 12 },
   muted: { color: '#9ca3af', textAlign: 'center', marginTop: 12 },
+  editLink: { marginTop: 8 },
+  editLinkText: { color: '#7c3aed', fontSize: 13 },
   queueBox: { margin: 16, backgroundColor: '#1a1b20', borderRadius: 12, padding: 12, maxHeight: 300 },
   queueTitle: { color: '#fff', fontWeight: '700', marginBottom: 8 },
   qItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#2a2b31' },

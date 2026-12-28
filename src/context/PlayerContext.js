@@ -52,6 +52,14 @@ export function PlayerProvider({ children }) {
     AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify({ volume, muted, rate, shuffle, repeat })).catch(() => {});
   }, [volume, muted, rate, shuffle, repeat]);
 
+  // Enable background playback + lock screen notification
+  useEffect(() => {
+    try {
+      player.staysActiveInBackground = true;
+      player.showNowPlayingNotification = true;
+    } catch {}
+  }, [player]);
+
   // Apply volume/rate to player
   useEffect(() => {
     try {
@@ -80,6 +88,13 @@ export function PlayerProvider({ children }) {
     (async () => {
       try {
         player.replace(STREAM_URL(current._id));
+        try {
+          player.metadata = {
+            title: current.title,
+            artist: [current.singer, current.album].filter(Boolean).join(' • '),
+            artworkUrl: current.posterSrc || current.posterUrl
+          };
+        } catch {}
         // restore position
         const saved = Number(await AsyncStorage.getItem(posKey(current._id)) || 0);
         // wait a tick for metadata
