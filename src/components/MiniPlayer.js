@@ -1,17 +1,16 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, Image, StyleSheet } from 'react-native';
 import { usePlayer } from '../context/PlayerContext';
-import { useNavRef } from '../context/NavigationContext';
+import { navigationRef } from '../navigationRef';
 import { formatTime } from '../context/PlayerContext';
 
 export default function MiniPlayer() {
   const p = usePlayer();
-  const navigationRef = useNavRef();
   if (!p.current) return null;
   const c = p.current;
   const poster = c.posterSrc || c.posterUrl;
   return (
-    <TouchableOpacity style={styles.bar} onPress={() => navigationRef?.current?.navigate('Player')}>
+    <TouchableOpacity style={styles.bar} onPress={() => navigationRef.current?.navigate('Player')}>
       {poster ? <Image source={{ uri: poster }} style={styles.img} /> : <View style={styles.img} />}
       <View style={styles.meta}>
         <Text style={styles.title} numberOfLines={1}>{c.title}</Text>
