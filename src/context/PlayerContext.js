@@ -127,7 +127,7 @@ export function PlayerProvider({ children }) {
         // wait a tick for metadata
         setTimeout(() => {
           try {
-            if (saved > 5) player.seekTo(saved);
+            if (saved > 5) player.currentTime = saved;
             player.play();
           } catch {}
         }, 300);
@@ -221,7 +221,7 @@ export function PlayerProvider({ children }) {
 
   const prev = () => {
     if ((player.currentTime || 0) > 3) {
-      try { player.seekTo(0); } catch {}
+      try { player.currentTime = 0; } catch {}
       return;
     }
     const { queue: q, index: i, repeat: r, shuffle: sh } = S.current;
@@ -243,7 +243,7 @@ export function PlayerProvider({ children }) {
   };
 
   const seekTo = (t) => {
-    try { player.seekTo(t); } catch {}
+    try { player.currentTime = t; } catch {}
   };
 
   const skip = (s) => seekTo((player.currentTime || 0) + s);

@@ -113,13 +113,11 @@ export default function HomeScreen({ navigation }) {
         <View style={styles.row}>
           <TextInput style={styles.search} placeholder="Search title, singer, album..." placeholderTextColor="#8a8f98" value={q} onChangeText={setQ} />
         </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}>
-          {KINDS.map((k) => (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}>{KINDS.map((k) => (
             <TouchableOpacity key={k.value} style={[styles.chip, kind === k.value && styles.chipActive]} onPress={() => setKind(k.value)}>
               <Text style={[styles.chipText, kind === k.value && styles.chipTextActive]}>{k.label}</Text>
             </TouchableOpacity>
-          ))}
-          <TouchableOpacity style={styles.chip} onPress={() => setShowFilters((v) => !v)}>
+          ))}<TouchableOpacity style={styles.chip} onPress={() => setShowFilters((v) => !v)}>
             <Text style={styles.chipText}>Filters {hasFilters ? `(${items.length})` : ''}</Text>
           </TouchableOpacity>
           {hasFilters && (
