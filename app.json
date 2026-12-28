@@ -1,7 +1,10 @@
 {
   "expo": {
     "extra": {
-      "backendUrl": "http://192.168.1.81:3000"
+      "backendUrl": "http://192.168.1.81:3000",
+      "eas": {
+        "projectId": "9b86c405-b838-459b-acd2-8f6778573531"
+      }
     },
     "name": "android-AudioNest",
     "slug": "android-AudioNest",
@@ -17,7 +20,9 @@
       "intentFilters": [
         {
           "action": "MAIN",
-          "category": ["LEANBACK_LAUNCHER"]
+          "category": [
+            "LEANBACK_LAUNCHER"
+          ]
         }
       ],
       "adaptiveIcon": {
@@ -25,7 +30,13 @@
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
-      }
+      },
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -33,6 +44,7 @@
     "plugins": [
       "expo-video",
       "expo-audio"
-    ]
+    ],
+    "owner": "vijaya_mandala"
   }
 }
