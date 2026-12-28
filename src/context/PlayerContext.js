@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useVideoPlayer, useVideoPlayerStatus } from 'expo-video';
+import { useVideoPlayer } from 'expo-video';
 import { apiFetch } from '../api';
 import { STREAM_URL } from '../config';
 
@@ -16,7 +16,26 @@ function loadSettings() {
 
 export function PlayerProvider({ children }) {
   const player = useVideoPlayer(null);
-  const status = useVideoPlayerStatus(player);
+  const [status, setStatus] = useState({ playing: false, currentTime: 0, duration: 0, isBuffering: false, didJustFinish: false });
+  const finishedRef = useRef(false);
+  useEffect(() => {
+    const id = setInterval(() => {
+      try {
+        const cur = player.currentTime || 0;
+        const dur = player.duration || 0;
+        const playing = !!player.playing;
+        const buffering = !!player.isBuffering;
+        let finished = false;
+        if (dur > 0 && cur >= dur - 0.25 && !playing && finishedRef.current === false) {
+          finished = true;
+          finishedRef.current = true;
+        }
+        if (cur < dur - 0.5) finishedRef.current = false;
+        setStatus({ playing, currentTime: cur, duration: dur, isBuffering: buffering, didJustFinish: finished });
+      } catch {}
+    }, 250);
+    return () => clearInterval(id);
+  }, [player]);
 
   const [queue, setQueue] = useState([]);
   const [index, setIndex] = useState(-1);

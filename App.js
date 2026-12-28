@@ -25,8 +25,8 @@ const Stack = createNativeStackNavigator();
 function Root() {
   return (
     <View style={styles.root}>
-      <View style={styles.nav}>
-        <NavigationContainer>
+      <NavigationContainer>
+        <View style={styles.nav}>
           <Stack.Navigator
             screenOptions={{
               headerStyle: { backgroundColor: '#0c0d10' },
@@ -44,9 +44,9 @@ function Root() {
             <Stack.Screen name="Folders" component={FoldersScreen} options={{ title: 'Folders' }} />
             <Stack.Screen name="Settings" component={SettingsScreen} options={{ title: 'Settings' }} />
           </Stack.Navigator>
-        </NavigationContainer>
-      </View>
-      <MiniPlayer />
+        </View>
+        <MiniPlayer />
+      </NavigationContainer>
     </View>
   );
 }
