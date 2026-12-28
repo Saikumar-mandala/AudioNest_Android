@@ -16,6 +16,7 @@ import RegisterScreen from './src/screens/RegisterScreen';
 import UploadScreen from './src/screens/UploadScreen';
 import EditMediaScreen from './src/screens/EditMediaScreen';
 import FoldersScreen from './src/screens/FoldersScreen';
+import SettingsScreen from './src/screens/SettingsScreen';
 import MiniPlayer from './src/components/MiniPlayer';
 
 const Stack = createNativeStackNavigator();
@@ -40,6 +41,7 @@ function Root() {
             <Stack.Screen name="Upload" component={UploadScreen} options={{ title: 'Upload' }} />
             <Stack.Screen name="EditMedia" component={EditMediaScreen} options={{ title: 'Edit media' }} />
             <Stack.Screen name="Folders" component={FoldersScreen} options={{ title: 'Folders' }} />
+            <Stack.Screen name="Settings" component={SettingsScreen} options={{ title: 'Settings' }} />
           </Stack.Navigator>
         </NavigationContainer>
       </View>

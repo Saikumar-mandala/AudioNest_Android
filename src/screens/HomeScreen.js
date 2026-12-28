@@ -148,6 +148,9 @@ export default function HomeScreen({ navigation }) {
           <TouchableOpacity style={styles.chip} onPress={() => navigation.navigate('Library')}>
             <Text style={styles.chipText}>Library</Text>
           </TouchableOpacity>
+          <TouchableOpacity style={styles.chip} onPress={() => navigation.navigate('Settings')}>
+            <Text style={styles.chipText}>Settings</Text>
+          </TouchableOpacity>
         </ScrollView>
 
         {showFilters && (

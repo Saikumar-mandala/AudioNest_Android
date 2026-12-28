@@ -28,6 +28,10 @@ export function PlayerProvider({ children }) {
   const [shuffle, setShuffle] = useState(false);
   const [repeat, setRepeat] = useState('off'); // off | all | one
   const [captionsOn, setCaptionsOn] = useState(false);
+  const [crossfade, setCrossfade] = useState(0);
+  const [normalize, setNormalize] = useState(false);
+  const [bass, setBass] = useState(0);
+  const [treble, setTreble] = useState(0);
 
   const S = useRef({});
   S.current = { queue, index, current, repeat, shuffle, volume, muted, rate };
@@ -43,14 +47,18 @@ export function PlayerProvider({ children }) {
         if (typeof s.rate === 'number') setRateState(s.rate);
         if (typeof s.shuffle === 'boolean') setShuffle(s.shuffle);
         if (['off', 'all', 'one'].includes(s.repeat)) setRepeat(s.repeat);
+        if (typeof s.crossfade === 'number') setCrossfade(s.crossfade);
+        if (typeof s.normalize === 'boolean') setNormalize(s.normalize);
+        if (typeof s.bass === 'number') setBass(s.bass);
+        if (typeof s.treble === 'number') setTreble(s.treble);
       } catch {}
     })();
   }, []);
 
   // Persist settings
   useEffect(() => {
-    AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify({ volume, muted, rate, shuffle, repeat })).catch(() => {});
-  }, [volume, muted, rate, shuffle, repeat]);
+    AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify({ volume, muted, rate, shuffle, repeat, crossfade, normalize, bass, treble })).catch(() => {});
+  }, [volume, muted, rate, shuffle, repeat, crossfade, normalize, bass, treble]);
 
   // Enable background playback + lock screen notification
   useEffect(() => {
@@ -154,12 +162,42 @@ export function PlayerProvider({ children }) {
     setCurrent(q[0]);
   };
 
-  const next = () => {
-    const n = pickNextIndex(false);
-    if (n >= 0) {
+  const fadeTo = (target, ms, done) => {
+    if (ms <= 0) { try { player.volume = target; } catch {} ; done && done(); return; }
+    const steps = 10;
+    const stepMs = ms / steps;
+    const start = player.volume || 0;
+    let i = 0;
+    const id = setInterval(() => {
+      i++;
+      const v = start + (target - start) * (i / steps);
+      try { player.volume = Math.max(0, Math.min(1, v)); } catch {}
+      if (i >= steps) { clearInterval(id); done && done(); }
+    }, stepMs);
+  };
+
+  const goTo = (n, opts = {}) => {
+    if (n < 0 || n >= S.current.queue.length) return;
+    const cf = S.current.crossfade || crossfade;
+    const doSwitch = () => {
       setIndex(n);
       setCurrent(S.current.queue[n]);
+      // fade in
+      if (cf > 0) {
+        try { player.volume = 0; } catch {}
+        fadeTo(volume || 1, cf * 500);
+      }
+    };
+    if (cf > 0 && S.current.current) {
+      fadeTo(0, cf * 500, doSwitch);
+    } else {
+      doSwitch();
     }
+  };
+
+  const next = () => {
+    const n = pickNextIndex(false);
+    if (n >= 0) goTo(n);
   };
 
   const prev = () => {
@@ -176,8 +214,7 @@ export function PlayerProvider({ children }) {
     } else if (n < 0) {
       n = r === 'all' ? q.length - 1 : 0;
     }
-    setIndex(n);
-    setCurrent(q[n]);
+    goTo(n);
   };
 
   const togglePlay = () => {
@@ -279,8 +316,7 @@ export function PlayerProvider({ children }) {
       }
       const n = pickNextIndex(false);
       if (n === -1) return;
-      setIndex(n);
-      setCurrent(S.current.queue[n]);
+      goTo(n);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status?.didJustFinish]);
@@ -292,11 +328,11 @@ export function PlayerProvider({ children }) {
     currentTime: status?.currentTime ?? 0,
     duration: status?.duration ?? 0,
     buffering: status?.isBuffering ?? false,
-    volume, muted, rate, shuffle, repeat, captionsOn,
+    volume, muted, rate, shuffle, repeat, captionsOn, crossfade, normalize, bass, treble,
     playItem, playAll, playNext, addToQueue, removeFromQueue,
     next, prev, togglePlay, seekTo, skip,
     changeVolume, toggleMute, setRate, cycleRepeat, toggleShuffle,
-    setCaptionsOn, stop, savePosNow
+    setCaptionsOn, setCrossfade, setNormalize, setBass, setTreble, stop, savePosNow
   }), [player, queue, index, current, status, volume, muted, rate, shuffle, repeat, captionsOn]);
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;
