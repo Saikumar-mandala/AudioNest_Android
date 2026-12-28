@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView, FlatList, Image } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView, FlatList, Image, BackHandler, Platform } from 'react-native';
 import { VideoView } from 'expo-video';
 import { usePlayer } from '../context/PlayerContext';
+import { TVEventHandler } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { formatTime } from '../context/PlayerContext';
 
@@ -14,6 +15,43 @@ export default function PlayerScreen({ navigation }) {
   const [showQueue, setShowQueue] = useState(false);
   const [tracks, setTracks] = useState([]);
   const [trackOpen, setTrackOpen] = useState(false);
+
+  // Hardware back: stop and go back
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (navigation?.canGoBack?.()) { navigation.goBack(); return true; }
+      return false;
+    });
+    return () => sub.remove();
+  }, [navigation]);
+
+  // TV remote control handling
+  useEffect(() => {
+    let handler;
+    try {
+      handler = new TVEventHandler();
+      handler.enable(null, (cmp, evt) => {
+        if (!evt) return;
+        switch (evt.eventType) {
+          case 'playPause':
+          case 'select':
+            p.togglePlay(); break;
+          case 'left':
+            p.skip(-10); break;
+          case 'right':
+            p.skip(10); break;
+          case 'up':
+            p.changeVolume(Math.min(1, p.volume + 0.1)); break;
+          case 'down':
+            p.changeVolume(Math.max(0, p.volume - 0.1)); break;
+          case 'menu':
+            navigation?.goBack?.(); break;
+          default: break;
+        }
+      });
+    } catch {}
+    return () => { try { handler?.disable(); } catch {} };
+  }, [p, navigation]);
 
   useEffect(() => {
     const update = () => {

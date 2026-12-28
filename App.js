@@ -18,6 +18,7 @@ import EditMediaScreen from './src/screens/EditMediaScreen';
 import FoldersScreen from './src/screens/FoldersScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import MiniPlayer from './src/components/MiniPlayer';
+import ErrorBoundary from './src/components/ErrorBoundary';
 
 const Stack = createNativeStackNavigator();
 
@@ -54,12 +55,14 @@ export default function App() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
+        <ErrorBoundary>
         <AuthProvider>
           <PlayerProvider>
             <StatusBar style="light" />
             <Root />
           </PlayerProvider>
         </AuthProvider>
+        </ErrorBoundary>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
