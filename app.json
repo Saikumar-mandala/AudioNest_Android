@@ -1,7 +1,7 @@
 {
   "expo": {
     "extra": {
-      "backendUrl": "http://192.168.1.81:3000",
+      "backendUrl": "https://audionest-gr5o.onrender.com",
       "eas": {
         "projectId": "9b86c405-b838-459b-acd2-8f6778573531"
       }

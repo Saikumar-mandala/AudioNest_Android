@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
+import { colors } from '../theme';
 
 export default class ErrorBoundary extends React.Component {
   constructor(props) { super(props); this.state = { hasError: false, error: null }; }
@@ -19,7 +20,7 @@ export default class ErrorBoundary extends React.Component {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0c0d10', alignItems: 'center', justifyContent: 'center', padding: 24 },
-  title: { color: '#fff', fontSize: 18, fontWeight: '700', marginBottom: 8 },
-  msg: { color: '#f87171', textAlign: 'center' }
+  container: { flex: 1, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  title: { color: colors.text, fontSize: 18, fontWeight: '700', marginBottom: 8 },
+  msg: { color: colors.danger, textAlign: 'center' }
 });

@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, FlatList, StyleSheet, ActivityIndicator, ScrollView, TouchableOpacity } from 'react-native';
+import { View, Text, FlatList, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { usePlayer } from '../context/PlayerContext';
 import { apiFetch } from '../api';
 import MediaCard from '../components/MediaCard';
+import { colors } from '../theme';
 
 const SECTIONS = [
   { key: 'plays', title: 'Most played' },
@@ -42,11 +44,13 @@ export default function LibraryScreen({ navigation }) {
     navigation.navigate('Player');
   };
 
-  if (loading) return <View style={styles.center}><ActivityIndicator color="#7c3aed" /></View>;
+  if (loading) return <View style={styles.center}><ActivityIndicator color={colors.accent} /></View>;
   if (error) return <View style={styles.center}><Text style={styles.err}>{error}</Text></View>;
 
+  const allEmpty = Object.values(data).every((v) => !v || !v.length);
+
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 20 }}>
+    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 28 }} showsVerticalScrollIndicator={false}>
       {SECTIONS.map((s) => {
         const list = data[s.key] || [];
         if (!list.length) return null;
@@ -58,7 +62,7 @@ export default function LibraryScreen({ navigation }) {
               data={list}
               keyExtractor={(m) => String(m._id)}
               renderItem={({ item }) => (
-                <View style={{ width: 140, marginRight: 8 }}>
+                <View style={{ width: 138, marginRight: 12 }}>
                   <MediaCard item={item} onPress={() => play(item, list)} />
                 </View>
               )}
@@ -67,18 +71,21 @@ export default function LibraryScreen({ navigation }) {
           </View>
         );
       })}
-      {Object.values(data).every((v) => !v || !v.length) && (
-        <View style={styles.center}><Text style={styles.muted}>No media yet.</Text></View>
+      {allEmpty && (
+        <View style={styles.center}>
+          <MaterialCommunityIcons name="music-box-outline" size={46} color={colors.muted} />
+          <Text style={styles.muted}>No media yet.</Text>
+        </View>
       )}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0c0d10' },
-  section: { marginTop: 16, paddingHorizontal: 12 },
-  sectionTitle: { color: '#fff', fontSize: 18, fontWeight: '700', marginBottom: 8 },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 40 },
-  muted: { color: '#9ca3af' },
-  err: { color: '#f87171' }
+  container: { flex: 1, backgroundColor: colors.bg },
+  section: { marginTop: 20, paddingHorizontal: 16 },
+  sectionTitle: { color: colors.text, fontSize: 18, fontWeight: '800', marginBottom: 12 },
+  center: { alignItems: 'center', justifyContent: 'center', padding: 48, gap: 10, flex: 1 },
+  muted: { color: colors.muted },
+  err: { color: colors.danger, textAlign: 'center' }
 });

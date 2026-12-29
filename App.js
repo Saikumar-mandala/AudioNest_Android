@@ -20,6 +20,7 @@ import SettingsScreen from './src/screens/SettingsScreen';
 import MiniPlayer from './src/components/MiniPlayer';
 import ErrorBoundary from './src/components/ErrorBoundary';
 import { navigationRef } from './src/navigationRef';
+import { colors } from './src/theme';
 
 const Stack = createNativeStackNavigator();
 
@@ -30,14 +31,16 @@ function Root() {
         <View style={styles.nav}>
           <Stack.Navigator
             screenOptions={{
-              headerStyle: { backgroundColor: '#0c0d10' },
-              headerTintColor: '#fff',
-              contentStyle: { backgroundColor: '#0c0d10' }
+              headerStyle: { backgroundColor: colors.bg },
+              headerTintColor: colors.text,
+              headerTitleStyle: { fontWeight: '700', fontSize: 17 },
+              headerShadowVisible: false,
+              contentStyle: { backgroundColor: colors.bg }
             }}
           >
-            <Stack.Screen name="Home" component={HomeScreen} options={{ title: 'AudioNest' }} />
+            <Stack.Screen name="Home" component={HomeScreen} options={{ headerShown: false }} />
             <Stack.Screen name="Library" component={LibraryScreen} options={{ title: 'Library' }} />
-            <Stack.Screen name="Player" component={PlayerScreen} options={{ title: 'Now Playing' }} />
+            <Stack.Screen name="Player" component={PlayerScreen} options={{ headerShown: false }} />
             <Stack.Screen name="Login" component={LoginScreen} options={{ title: 'Sign in' }} />
             <Stack.Screen name="Register" component={RegisterScreen} options={{ title: 'Sign up' }} />
             <Stack.Screen name="Upload" component={UploadScreen} options={{ title: 'Upload' }} />
@@ -70,6 +73,6 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
+  root: { flex: 1, backgroundColor: colors.bg },
   nav: { flex: 1 }
 });

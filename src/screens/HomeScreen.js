@@ -2,13 +2,21 @@ import React, { useEffect, useState, useMemo } from 'react';
 import {
   View, Text, FlatList, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, ScrollView
 } from 'react-native';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
 import { usePlayer } from '../context/PlayerContext';
 import { apiFetch } from '../api';
 import MediaCard from '../components/MediaCard';
 import Select from '../components/Select';
+import { colors, radius } from '../theme';
 
-const KINDS = [{ value: '', label: 'All types' }, { value: 'audio', label: 'Audio' }, { value: 'video', label: 'Video' }, { value: 'image', label: 'Image' }];
+const KINDS = [
+  { value: '', label: 'All', icon: 'apps-outline' },
+  { value: 'audio', label: 'Audio', icon: 'musical-notes-outline' },
+  { value: 'video', label: 'Video', icon: 'film-outline' },
+  { value: 'image', label: 'Image', icon: 'images-outline' }
+];
 const SORTS = [
   { value: 'newest', label: 'Newest first' },
   { value: 'oldest', label: 'Oldest first' },
@@ -25,6 +33,7 @@ function uniq(arr) { return [...new Set(arr.filter((v) => v !== undefined && v !
 export default function HomeScreen({ navigation }) {
   const { user, ready, isAdmin } = useAuth();
   const player = usePlayer();
+  const insets = useSafeAreaInsets();
   const [items, setItems] = useState([]);
   const [folders, setFolders] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -75,7 +84,6 @@ export default function HomeScreen({ navigation }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, kind, folder, album, singer, tag, year, composer, sort]);
 
-  // search debounce-ish: reload on q change
   useEffect(() => {
     if (!ready) return;
     const t = setTimeout(() => load(), 400);
@@ -102,103 +110,175 @@ export default function HomeScreen({ navigation }) {
   };
 
   if (!ready) {
-    return <View style={styles.center}><ActivityIndicator color="#7c3aed" /></View>;
+    return <View style={styles.center}><ActivityIndicator color={colors.accent} /></View>;
   }
+
+  const chip = (key, label, icon, active, onPress, activeStyle) => (
+    <TouchableOpacity
+      key={key}
+      style={[styles.chip, active && (activeStyle || styles.chipActive)]}
+      onPress={onPress}
+      activeOpacity={0.8}
+    >
+      {icon ? <Ionicons name={icon} size={14} color={active ? '#fff' : colors.textDim} /> : null}
+      <Text style={[styles.chipText, active && styles.chipTextActive]}>{label}</Text>
+    </TouchableOpacity>
+  );
+
+  const header = (
+    <View style={styles.header}>
+      <View style={styles.brandRow}>
+        <View style={styles.logo}>
+          <MaterialCommunityIcons name="music-note" size={22} color="#fff" />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.brand}>AudioNest</Text>
+          <Text style={styles.brandSub}>Your personal music library</Text>
+        </View>
+        <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.navigate('Library')} hitSlop={6}>
+          <Ionicons name="albums-outline" size={22} color={colors.text} />
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.navigate('Settings')} hitSlop={6}>
+          <Ionicons name="settings-outline" size={22} color={colors.text} />
+        </TouchableOpacity>
+      </View>
+
+      <Text style={styles.h1}>Your music</Text>
+      <Text style={styles.p}>Pick up where the library left off.</Text>
+
+      <View style={styles.searchBox}>
+        <Ionicons name="search-outline" size={18} color={colors.muted} />
+        <TextInput
+          style={styles.search}
+          placeholder="Search title, singer, album"
+          placeholderTextColor={colors.muted}
+          value={q}
+          onChangeText={setQ}
+          returnKeyType="search"
+        />
+        {q ? (
+          <TouchableOpacity onPress={() => setQ('')} hitSlop={8}>
+            <Ionicons name="close-circle" size={18} color={colors.muted} />
+          </TouchableOpacity>
+        ) : null}
+      </View>
+
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+        {KINDS.map((k) => chip(k.value || 'all', k.label, k.icon, kind === k.value, () => setKind(k.value)))}
+        {chip('filters', showFilters ? 'Filters on' : 'Filters', 'options-outline', showFilters, () => setShowFilters((v) => !v), styles.chipSoftActive)}
+        {hasFilters ? chip('clear', 'Clear', 'close-outline', false, clearFilters) : null}
+        {isAdmin ? chip('upload', 'Upload', 'cloud-upload-outline', false, () => navigation.navigate('Upload')) : null}
+        {isAdmin ? chip('folders', 'Folders', 'folder-open-outline', false, () => navigation.navigate('Folders')) : null}
+        {!user ? chip('signin', 'Sign in', 'log-in-outline', false, () => navigation.navigate('Login')) : null}
+        {!user ? chip('signup', 'Sign up', 'person-add-outline', false, () => navigation.navigate('Register')) : null}
+      </ScrollView>
+
+      {showFilters ? (
+        <View style={styles.filters}>
+          <Text style={styles.filterTitle}>Filter & sort</Text>
+          <Select value={folder} onChange={setFolder} options={[{ value: '', label: 'All folders' }, { value: 'none', label: 'Main folder only' }, ...folders.map((f) => ({ value: f._id, label: f.name }))]} />
+          <Select value={album} onChange={setAlbum} options={[{ value: '', label: 'All albums' }, ...albums.map((a) => ({ value: a, label: a }))]} />
+          <Select value={singer} onChange={setSinger} options={[{ value: '', label: 'All singers' }, ...singers.map((s) => ({ value: s, label: s }))]} />
+          <Select value={tag} onChange={setTag} options={[{ value: '', label: 'All tags' }, ...tags.map((t) => ({ value: t, label: t }))]} />
+          <Select value={year} onChange={setYear} options={[{ value: '', label: 'All years' }, ...years.map((y) => ({ value: y, label: String(y) }))]} />
+          <Select value={composer} onChange={setComposer} options={[{ value: '', label: 'All composers' }, ...composers.map((c) => ({ value: c, label: c }))]} />
+          <Select value={sort} onChange={setSort} options={SORTS} />
+        </View>
+      ) : null}
+
+      <View style={styles.countRow}>
+        <Text style={styles.count}>{items.length} {items.length === 1 ? 'item' : 'items'}</Text>
+        {loading && items.length > 0 ? <ActivityIndicator size="small" color={colors.accent} /> : null}
+      </View>
+    </View>
+  );
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
-        <Text style={styles.h1}>Your music</Text>
-        <Text style={styles.p}>Everyone can listen. Pick up where the library left off.</Text>
-        <View style={styles.row}>
-          <TextInput style={styles.search} placeholder="Search title, singer, album..." placeholderTextColor="#8a8f98" value={q} onChangeText={setQ} />
-        </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}>{KINDS.map((k) => (
-            <TouchableOpacity key={k.value} style={[styles.chip, kind === k.value && styles.chipActive]} onPress={() => setKind(k.value)}>
-              <Text style={[styles.chipText, kind === k.value && styles.chipTextActive]}>{k.label}</Text>
-            </TouchableOpacity>
-          ))}<TouchableOpacity style={styles.chip} onPress={() => setShowFilters((v) => !v)}>
-            <Text style={styles.chipText}>Filters {hasFilters ? `(${items.length})` : ''}</Text>
-          </TouchableOpacity>
-          {hasFilters && (
-            <TouchableOpacity style={styles.chip} onPress={clearFilters}>
-              <Text style={styles.chipText}>Clear</Text>
-            </TouchableOpacity>
-          )}
-          {isAdmin && (
-            <TouchableOpacity style={styles.chip} onPress={() => navigation.navigate('Upload')}>
-              <Text style={styles.chipText}>Upload</Text>
-            </TouchableOpacity>
-          )}
-          {!user && (
-            <>
-              <TouchableOpacity style={styles.chip} onPress={() => navigation.navigate('Login')}>
-                <Text style={styles.chipText}>Sign in</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.chip} onPress={() => navigation.navigate('Register')}>
-                <Text style={styles.chipText}>Sign up</Text>
-              </TouchableOpacity>
-            </>
-          )}
-          {isAdmin && (
-            <TouchableOpacity style={styles.chip} onPress={() => navigation.navigate('Folders')}>
-              <Text style={styles.chipText}>Folders</Text>
-            </TouchableOpacity>
-          )}
-          <TouchableOpacity style={styles.chip} onPress={() => navigation.navigate('Library')}>
-            <Text style={styles.chipText}>Library</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.chip} onPress={() => navigation.navigate('Settings')}>
-            <Text style={styles.chipText}>Settings</Text>
-          </TouchableOpacity>
-        </ScrollView>
-
-        {showFilters && (
-          <View style={styles.filters}>
-            <Select value={folder} onChange={setFolder} options={[{ value: '', label: 'All folders' }, { value: 'none', label: 'Main folder only' }, ...folders.map((f) => ({ value: f._id, label: f.name }))]} />
-            <Select value={album} onChange={setAlbum} options={[{ value: '', label: 'All albums' }, ...albums.map((a) => ({ value: a, label: a }))]} />
-            <Select value={singer} onChange={setSinger} options={[{ value: '', label: 'All singers' }, ...singers.map((s) => ({ value: s, label: s }))]} />
-            <Select value={tag} onChange={setTag} options={[{ value: '', label: 'All tags' }, ...tags.map((t) => ({ value: t, label: t }))]} />
-            <Select value={year} onChange={setYear} options={[{ value: '', label: 'All years' }, ...years.map((y) => ({ value: y, label: String(y) }))]} />
-            <Select value={composer} onChange={setComposer} options={[{ value: '', label: 'All composers' }, ...composers.map((c) => ({ value: c, label: c }))]} />
-            <Select value={sort} onChange={setSort} options={SORTS} />
-          </View>
+      <FlatList
+        data={items}
+        keyExtractor={(m) => String(m._id)}
+        renderItem={({ item }) => (
+          <MediaCard
+            item={item}
+            onPress={() => play(item)}
+            onEdit={isAdmin ? () => navigation.navigate('EditMedia', { id: item._id, item }) : undefined}
+          />
         )}
-      </View>
-
-      {loading ? (
-        <View style={styles.center}><ActivityIndicator color="#7c3aed" /><Text style={styles.muted}>Loading media...</Text></View>
-      ) : error ? (
-        <View style={styles.center}><Text style={styles.err}>{error}</Text></View>
-      ) : (
-        <FlatList
-          data={items}
-          keyExtractor={(m) => String(m._id)}
-          renderItem={({ item }) => <MediaCard item={item} onPress={() => play(item)} onEdit={isAdmin ? () => navigation.navigate('EditMedia', { id: item._id, item }) : undefined} />}
-          numColumns={2}
-          contentContainerStyle={styles.grid}
-          ListEmptyComponent={<Text style={styles.muted}>No media yet.</Text>}
-        />
-      )}
+        numColumns={2}
+        columnWrapperStyle={styles.column}
+        ListHeaderComponent={header}
+        contentContainerStyle={[styles.listContent, { paddingTop: insets.top + 12, paddingBottom: 28 }]}
+        showsVerticalScrollIndicator={false}
+        ListEmptyComponent={
+          loading ? (
+            <View style={styles.empty}>
+              <ActivityIndicator color={colors.accent} />
+              <Text style={styles.muted}>Loading media...</Text>
+            </View>
+          ) : error ? (
+            <View style={styles.empty}>
+              <Ionicons name="cloud-offline-outline" size={38} color={colors.danger} />
+              <Text style={styles.err}>{error}</Text>
+            </View>
+          ) : (
+            <View style={styles.empty}>
+              <MaterialCommunityIcons name="music-box-outline" size={46} color={colors.muted} />
+              <Text style={styles.muted}>No media yet.</Text>
+            </View>
+          )
+        }
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0c0d10' },
-  header: { padding: 16 },
-  h1: { fontSize: 28, fontWeight: '800', color: '#fff' },
-  p: { color: '#9ca3af', marginTop: 4 },
-  row: { marginTop: 12 },
-  search: { backgroundColor: '#1a1b20', color: '#fff', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10, borderWidth: 1, borderColor: '#2a2b31' },
-  chipRow: { marginTop: 12 },
-  chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: '#1a1b20', borderWidth: 1, borderColor: '#2a2b31', marginRight: 8 },
-  chipActive: { backgroundColor: '#7c3aed', borderColor: '#7c3aed' },
-  chipText: { color: '#9ca3af', fontSize: 12 },
-  chipTextActive: { color: '#fff', fontWeight: '600' },
-  filters: { marginTop: 12, gap: 8 },
-  grid: { padding: 8 },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  muted: { color: '#9ca3af', marginTop: 8, textAlign: 'center' },
-  err: { color: '#f87171' }
+  container: { flex: 1, backgroundColor: colors.bg },
+  listContent: { paddingHorizontal: 0 },
+  column: { paddingHorizontal: 16, justifyContent: 'space-between' },
+  header: { paddingHorizontal: 16, paddingBottom: 14 },
+  brandRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 22 },
+  logo: {
+    width: 42, height: 42, borderRadius: 14, backgroundColor: colors.accent,
+    alignItems: 'center', justifyContent: 'center', marginRight: 12,
+    shadowColor: colors.accent, shadowOpacity: 0.45, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 6
+  },
+  brand: { color: colors.text, fontSize: 18, fontWeight: '800' },
+  brandSub: { color: colors.muted, fontSize: 12, marginTop: 1 },
+  iconBtn: {
+    width: 40, height: 40, borderRadius: 20, backgroundColor: colors.surface,
+    borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center', marginLeft: 8
+  },
+  h1: { fontSize: 28, fontWeight: '800', color: colors.text },
+  p: { color: colors.muted, marginTop: 4, fontSize: 14 },
+  searchBox: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    backgroundColor: colors.surface, borderRadius: radius.md,
+    paddingHorizontal: 14, marginTop: 16,
+    borderWidth: 1, borderColor: colors.border
+  },
+  search: { flex: 1, color: colors.text, paddingVertical: 12, fontSize: 14 },
+  chipRow: { paddingTop: 14, paddingBottom: 4, gap: 8 },
+  chip: {
+    flexDirection: 'row', alignItems: 'center', gap: 5,
+    paddingHorizontal: 13, paddingVertical: 8, borderRadius: radius.pill,
+    backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border
+  },
+  chipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
+  chipSoftActive: { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+  chipText: { color: colors.textDim, fontSize: 13, fontWeight: '600' },
+  chipTextActive: { color: '#fff' },
+  filters: {
+    marginTop: 14, padding: 14, gap: 8,
+    backgroundColor: colors.surface, borderRadius: radius.lg,
+    borderWidth: 1, borderColor: colors.border
+  },
+  filterTitle: { color: colors.text, fontSize: 14, fontWeight: '700', marginBottom: 2 },
+  countRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 16 },
+  count: { color: colors.muted, fontSize: 13, fontWeight: '600' },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg },
+  empty: { alignItems: 'center', justifyContent: 'center', paddingVertical: 48, gap: 10, paddingHorizontal: 24 },
+  muted: { color: colors.muted, fontSize: 14, textAlign: 'center' },
+  err: { color: colors.danger, textAlign: 'center' }
 });

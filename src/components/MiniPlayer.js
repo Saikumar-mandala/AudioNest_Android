@@ -1,34 +1,72 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, Image, StyleSheet } from 'react-native';
+import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useNavigationState } from '@react-navigation/native';
 import { usePlayer } from '../context/PlayerContext';
 import { navigationRef } from '../navigationRef';
-import { formatTime } from '../context/PlayerContext';
+import { colors, radius } from '../theme';
 
 export default function MiniPlayer() {
   const p = usePlayer();
-  if (!p.current) return null;
+  const insets = useSafeAreaInsets();
+  let routeName = null;
+  try {
+    routeName = useNavigationState((s) => s?.routes?.[s.index]?.name);
+  } catch {}
+  if (!p.current || routeName === 'Player') return null;
   const c = p.current;
   const poster = c.posterSrc || c.posterUrl;
+  const ratio = p.duration > 0 ? Math.min(1, Math.max(0, p.currentTime / p.duration)) : 0;
   return (
-    <TouchableOpacity style={styles.bar} onPress={() => navigationRef.current?.navigate('Player')}>
-      {poster ? <Image source={{ uri: poster }} style={styles.img} /> : <View style={styles.img} />}
-      <View style={styles.meta}>
-        <Text style={styles.title} numberOfLines={1}>{c.title}</Text>
-        <Text style={styles.sub} numberOfLines={1}>{[c.singer, c.album].filter(Boolean).join(' • ')}</Text>
+    <View style={[styles.wrap, { marginBottom: Math.max(insets.bottom, 8) }]}>
+      <View style={styles.bar}>
+        <View style={[styles.progress, { width: `${ratio * 100}%` }]} />
+        <TouchableOpacity style={styles.main} onPress={() => navigationRef.current?.navigate('Player')} activeOpacity={0.85}>
+          {poster ? (
+            <Image source={{ uri: poster }} style={styles.img} />
+          ) : (
+            <View style={[styles.img, styles.imgFallback]}>
+              <Icon name="music-note" size={20} color={colors.muted} />
+            </View>
+          )}
+          <View style={styles.meta}>
+            <Text style={styles.title} numberOfLines={1}>{c.title}</Text>
+            <Text style={styles.sub} numberOfLines={1}>{[c.singer, c.album].filter(Boolean).join(' · ') || 'Now playing'}</Text>
+          </View>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={p.prev} style={styles.ctrl} hitSlop={6}>
+          <Icon name="skip-previous" size={24} color={colors.textDim} />
+        </TouchableOpacity>
+        <TouchableOpacity onPress={p.togglePlay} style={styles.playBtn} hitSlop={6}>
+          <Icon name={p.playing ? 'pause' : 'play'} size={20} color="#fff" style={{ marginLeft: p.playing ? 0 : 2 }} />
+        </TouchableOpacity>
+        <TouchableOpacity onPress={p.next} style={[styles.ctrl, { marginRight: 4 }]} hitSlop={6}>
+          <Icon name="skip-next" size={24} color={colors.textDim} />
+        </TouchableOpacity>
       </View>
-      <TouchableOpacity onPress={p.togglePlay} style={styles.playBtn}>
-        <Text style={styles.playText}>{p.playing ? '⏸' : '▶'}</Text>
-      </TouchableOpacity>
-    </TouchableOpacity>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  bar: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#1a1b20', padding: 8, borderTopWidth: 1, borderTopColor: '#2a2b31' },
-  img: { width: 40, height: 40, borderRadius: 8, backgroundColor: '#2a2b31' },
-  meta: { flex: 1, marginLeft: 10 },
-  title: { color: '#fff', fontSize: 13, fontWeight: '600' },
-  sub: { color: '#9ca3af', fontSize: 11 },
-  playBtn: { padding: 8 },
-  playText: { color: '#fff', fontSize: 20 }
+  wrap: { paddingHorizontal: 10, paddingTop: 2, backgroundColor: colors.bg },
+  bar: {
+    flexDirection: 'row', alignItems: 'center',
+    backgroundColor: colors.surface2,
+    borderRadius: radius.lg,
+    borderWidth: 1, borderColor: colors.border,
+    paddingLeft: 8, paddingRight: 6, paddingVertical: 7,
+    overflow: 'hidden',
+    shadowColor: '#000', shadowOpacity: 0.4, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 8
+  },
+  progress: { position: 'absolute', left: 0, top: 0, height: 2, backgroundColor: colors.accent, borderRadius: 1 },
+  main: { flex: 1, flexDirection: 'row', alignItems: 'center' },
+  img: { width: 44, height: 44, borderRadius: 10, backgroundColor: colors.surface3 },
+  imgFallback: { alignItems: 'center', justifyContent: 'center' },
+  meta: { flex: 1, marginLeft: 10, marginRight: 6 },
+  title: { color: colors.text, fontSize: 14, fontWeight: '700' },
+  sub: { color: colors.muted, fontSize: 12, marginTop: 2 },
+  ctrl: { padding: 6 },
+  playBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', marginHorizontal: 2 }
 });

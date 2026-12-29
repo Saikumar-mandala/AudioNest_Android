@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, ScrollView, Image } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../context/AuthContext';
-import { apiFetch } from '../api';
+import { colors, radius } from '../theme';
 
-const LANGS = ['', 'English', 'Hindi', 'Telugu', 'Tamil', 'Kannada', 'Malayalam', 'Gujarati', 'Other'];
+const LANGS = ['English', 'Hindi', 'Telugu', 'Tamil', 'Kannada', 'Malayalam', 'Gujarati', 'Other'];
 
 export default function UploadScreen({ navigation }) {
   const { isAdmin } = useAuth();
@@ -66,7 +67,6 @@ export default function UploadScreen({ navigation }) {
       if (languageCategory) form.append('languageCategory', languageCategory);
       if (tags) tags.split(',').map((t) => t.trim()).filter(Boolean).forEach((t) => form.append('tags', t));
 
-      // apiFetch doesn't handle FormData token automatically? It does set Authorization.
       const token = await (await import('../authStorage')).getToken();
       const base = (await import('../config')).API_BASE;
       const res = await fetch(`${base}/api/media/upload`, {
@@ -86,40 +86,47 @@ export default function UploadScreen({ navigation }) {
   };
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ padding: 16 }}>
-      <Text style={styles.h1}>Upload media</Text>
+    <ScrollView style={styles.container} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <Text style={styles.sub}>Add a new song, video, or image to your library.</Text>
 
-      <TouchableOpacity style={styles.pickBtn} onPress={pickFile}>
-        <Text style={styles.pickText}>{file ? file.name : 'Pick file'}</Text>
+      <TouchableOpacity style={[styles.pickBtn, file && styles.pickBtnActive]} onPress={pickFile} activeOpacity={0.85}>
+        <Ionicons name={file ? 'checkmark-circle' : 'cloud-upload-outline'} size={22} color={file ? colors.success : colors.accent} />
+        <Text style={[styles.pickText, file && styles.pickTextActive]} numberOfLines={1}>{file ? file.name : 'Pick file'}</Text>
       </TouchableOpacity>
 
-      <TouchableOpacity style={styles.pickBtn} onPress={pickPoster}>
-        <Text style={styles.pickText}>{poster ? 'Poster selected' : 'Pick poster (optional)'}</Text>
-      </TouchableOpacity>
-      <TouchableOpacity style={styles.pickBtn} onPress={pickCaptions}>
-        <Text style={styles.pickText}>{captions ? captions.name : 'Pick captions .vtt (optional)'}</Text>
-      </TouchableOpacity>
+      <View style={styles.pickRow}>
+        <TouchableOpacity style={[styles.pickSmall, poster && styles.pickBtnActive]} onPress={pickPoster} activeOpacity={0.85}>
+          <Ionicons name="image-outline" size={18} color={poster ? colors.success : colors.textDim} />
+          <Text style={styles.pickSmallText} numberOfLines={1}>{poster ? 'Poster selected' : 'Pick poster'}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={[styles.pickSmall, captions && styles.pickBtnActive]} onPress={pickCaptions} activeOpacity={0.85}>
+          <Ionicons name="document-text-outline" size={18} color={captions ? colors.success : colors.textDim} />
+          <Text style={styles.pickSmallText} numberOfLines={1}>{captions ? 'Captions selected' : 'Pick captions (.vtt)'}</Text>
+        </TouchableOpacity>
+      </View>
       {poster && <Image source={{ uri: poster.uri }} style={styles.posterPreview} />}
 
-      <TextInput style={styles.input} placeholder="Title" value={title} onChangeText={setTitle} placeholderTextColor="#8a8f98" />
-      <TextInput style={styles.input} placeholder="Singer" value={singer} onChangeText={setSinger} placeholderTextColor="#8a8f98" />
-      <TextInput style={styles.input} placeholder="Album" value={album} onChangeText={setAlbum} placeholderTextColor="#8a8f98" />
-      <TextInput style={styles.input} placeholder="Composer / Music director" value={composer} onChangeText={setComposer} placeholderTextColor="#8a8f98" />
-      <TextInput style={styles.input} placeholder="Year" value={year} onChangeText={setYear} placeholderTextColor="#8a8f98" keyboardType="numeric" />
+      <Text style={styles.section}>Details</Text>
+      <TextInput style={styles.input} placeholder="Title" value={title} onChangeText={setTitle} placeholderTextColor={colors.muted} />
+      <TextInput style={styles.input} placeholder="Singer" value={singer} onChangeText={setSinger} placeholderTextColor={colors.muted} />
+      <TextInput style={styles.input} placeholder="Album" value={album} onChangeText={setAlbum} placeholderTextColor={colors.muted} />
+      <TextInput style={styles.input} placeholder="Composer / Music director" value={composer} onChangeText={setComposer} placeholderTextColor={colors.muted} />
+      <TextInput style={styles.input} placeholder="Year" value={year} onChangeText={setYear} placeholderTextColor={colors.muted} keyboardType="numeric" />
+
       <Text style={styles.label}>Language</Text>
       <View style={styles.chips}>
-        {LANGS.filter(Boolean).map((l) => (
+        {LANGS.map((l) => (
           <TouchableOpacity key={l} style={[styles.chip, languageCategory === l && styles.chipActive]} onPress={() => setLanguageCategory(l)}>
             <Text style={[styles.chipText, languageCategory === l && styles.chipTextActive]}>{l}</Text>
           </TouchableOpacity>
         ))}
       </View>
-      <TextInput style={styles.input} placeholder="Tags (comma separated)" value={tags} onChangeText={setTags} placeholderTextColor="#8a8f98" />
+      <TextInput style={styles.input} placeholder="Tags (comma separated)" value={tags} onChangeText={setTags} placeholderTextColor={colors.muted} />
 
       {error && <Text style={styles.err}>{error}</Text>}
       {success && <Text style={styles.ok}>{success}</Text>}
 
-      <TouchableOpacity style={styles.btn} onPress={submit} disabled={loading}>
+      <TouchableOpacity style={styles.btn} onPress={submit} disabled={loading} activeOpacity={0.85}>
         {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.btnText}>Upload</Text>}
       </TouchableOpacity>
     </ScrollView>
@@ -127,22 +134,45 @@ export default function UploadScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0c0d10' },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  h1: { color: '#fff', fontSize: 22, fontWeight: '700', marginBottom: 16 },
-  pickBtn: { backgroundColor: '#1a1b20', borderRadius: 10, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: '#2a2b31', borderStyle: 'dashed' },
-  pickText: { color: '#9ca3af', textAlign: 'center' },
-  posterPreview: { width: 80, height: 80, borderRadius: 8, marginBottom: 10 },
-  input: { backgroundColor: '#1a1b20', color: '#fff', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 12, marginBottom: 10, borderWidth: 1, borderColor: '#2a2b31' },
-  label: { color: '#9ca3af', marginBottom: 6, marginTop: 4 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 },
-  chip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: '#1a1b20', borderWidth: 1, borderColor: '#2a2b31' },
-  chipActive: { backgroundColor: '#7c3aed', borderColor: '#7c3aed' },
-  chipText: { color: '#9ca3af', fontSize: 12 },
+  container: { flex: 1, backgroundColor: colors.bg },
+  content: { padding: 16, paddingBottom: 32 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg },
+  sub: { color: colors.muted, fontSize: 13, marginBottom: 14 },
+  pickBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 10,
+    backgroundColor: colors.surface, borderRadius: radius.md, padding: 16, marginBottom: 10,
+    borderWidth: 1, borderColor: colors.accent, borderStyle: 'dashed'
+  },
+  pickBtnActive: { borderColor: colors.border, borderStyle: 'solid' },
+  pickText: { color: colors.textDim, fontWeight: '600', flex: 1 },
+  pickTextActive: { color: colors.text },
+  pickRow: { flexDirection: 'row', gap: 10, marginBottom: 12 },
+  pickSmall: {
+    flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6,
+    backgroundColor: colors.surface, borderRadius: radius.md, padding: 12,
+    borderWidth: 1, borderColor: colors.border
+  },
+  pickSmallText: { color: colors.textDim, fontSize: 12, fontWeight: '600', flex: 1 },
+  posterPreview: { width: 84, height: 84, borderRadius: radius.sm, marginBottom: 12 },
+  section: { color: colors.muted, fontSize: 12, fontWeight: '700', letterSpacing: 0.8, textTransform: 'uppercase', marginTop: 8, marginBottom: 10 },
+  input: {
+    backgroundColor: colors.surface, color: colors.text, borderRadius: radius.md,
+    paddingHorizontal: 14, paddingVertical: 12, marginBottom: 10,
+    borderWidth: 1, borderColor: colors.border, fontSize: 14
+  },
+  label: { color: colors.textDim, fontSize: 13, fontWeight: '600', marginBottom: 8, marginTop: 4 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
+  chip: { paddingHorizontal: 13, paddingVertical: 7, borderRadius: radius.pill, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  chipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
+  chipText: { color: colors.textDim, fontSize: 12, fontWeight: '600' },
   chipTextActive: { color: '#fff' },
-  err: { color: '#f87171', marginBottom: 10 },
-  ok: { color: '#34d399', marginBottom: 10 },
-  btn: { backgroundColor: '#7c3aed', borderRadius: 10, paddingVertical: 14, alignItems: 'center', marginTop: 10 },
-  btnText: { color: '#fff', fontWeight: '600' },
-  muted: { color: '#9ca3af' }
+  err: { color: colors.danger, marginBottom: 10, fontSize: 13 },
+  ok: { color: colors.success, marginBottom: 10, fontSize: 13, fontWeight: '600' },
+  btn: {
+    backgroundColor: colors.accent, borderRadius: radius.md, paddingVertical: 15,
+    alignItems: 'center', marginTop: 10,
+    shadowColor: colors.accent, shadowOpacity: 0.35, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 6
+  },
+  btnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
+  muted: { color: colors.muted }
 });

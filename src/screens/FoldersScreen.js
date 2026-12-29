@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, FlatList } from 'react-native';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../api';
+import { colors, radius } from '../theme';
 
 export default function FoldersScreen() {
   const { isAdmin } = useAuth();
@@ -35,10 +37,13 @@ export default function FoldersScreen() {
 
   return (
     <View style={styles.container}>
-      <Text style={styles.h1}>Folders</Text>
+      <Text style={styles.sub}>Organize your media into folders.</Text>
       <View style={styles.row}>
-        <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="New folder name" placeholderTextColor="#8a8f98" />
-        <TouchableOpacity style={styles.btn} onPress={create} disabled={loading}>
+        <View style={styles.inputBox}>
+          <Ionicons name="folder-outline" size={18} color={colors.muted} />
+          <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="New folder name" placeholderTextColor={colors.muted} />
+        </View>
+        <TouchableOpacity style={styles.btn} onPress={create} disabled={loading} activeOpacity={0.85}>
           {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.btnText}>Create</Text>}
         </TouchableOpacity>
       </View>
@@ -46,8 +51,14 @@ export default function FoldersScreen() {
       <FlatList
         data={folders}
         keyExtractor={(f) => String(f._id)}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: 24 }}
+        ListEmptyComponent={<Text style={styles.muted}>No folders yet.</Text>}
         renderItem={({ item }) => (
           <View style={styles.item}>
+            <View style={styles.itemIcon}>
+              <MaterialCommunityIcons name="folder" size={20} color={colors.accent} />
+            </View>
             <Text style={styles.itemName}>{item.name}</Text>
             <Text style={styles.itemCount}>{item.itemCount || 0} items</Text>
           </View>
@@ -58,16 +69,29 @@ export default function FoldersScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0c0d10', padding: 16 },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  h1: { color: '#fff', fontSize: 22, fontWeight: '700', marginBottom: 16 },
-  row: { flexDirection: 'row', gap: 8, marginBottom: 12 },
-  input: { flex: 1, backgroundColor: '#1a1b20', color: '#fff', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 12, borderWidth: 1, borderColor: '#2a2b31' },
-  btn: { backgroundColor: '#7c3aed', borderRadius: 10, paddingHorizontal: 16, justifyContent: 'center' },
-  btnText: { color: '#fff', fontWeight: '600' },
-  err: { color: '#f87171', marginBottom: 10 },
-  item: { flexDirection: 'row', justifyContent: 'space-between', padding: 14, backgroundColor: '#1a1b20', borderRadius: 10, marginBottom: 8, borderWidth: 1, borderColor: '#2a2b31' },
-  itemName: { color: '#fff', fontWeight: '600' },
-  itemCount: { color: '#9ca3af', fontSize: 12 },
-  muted: { color: '#9ca3af' }
+  container: { flex: 1, backgroundColor: colors.bg, padding: 16 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg },
+  sub: { color: colors.muted, fontSize: 13, marginBottom: 14 },
+  row: { flexDirection: 'row', gap: 10, marginBottom: 14 },
+  inputBox: {
+    flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8,
+    backgroundColor: colors.surface, borderRadius: radius.md,
+    paddingHorizontal: 12, borderWidth: 1, borderColor: colors.border
+  },
+  input: { flex: 1, color: colors.text, paddingVertical: 12, fontSize: 14 },
+  btn: { backgroundColor: colors.accent, borderRadius: radius.md, paddingHorizontal: 18, justifyContent: 'center' },
+  btnText: { color: '#fff', fontWeight: '700' },
+  err: { color: colors.danger, marginBottom: 10 },
+  item: {
+    flexDirection: 'row', alignItems: 'center', padding: 12,
+    backgroundColor: colors.surface, borderRadius: radius.md, marginBottom: 10,
+    borderWidth: 1, borderColor: colors.border
+  },
+  itemIcon: {
+    width: 36, height: 36, borderRadius: 10, backgroundColor: colors.accentSoft,
+    alignItems: 'center', justifyContent: 'center', marginRight: 12
+  },
+  itemName: { color: colors.text, fontWeight: '600', fontSize: 15, flex: 1 },
+  itemCount: { color: colors.muted, fontSize: 12 },
+  muted: { color: colors.muted, textAlign: 'center', marginTop: 24 }
 });

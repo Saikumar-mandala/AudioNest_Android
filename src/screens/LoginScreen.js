@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
+import { colors, radius } from '../theme';
 
 export default function LoginScreen({ navigation }) {
   const { login } = useAuth();
@@ -23,41 +25,76 @@ export default function LoginScreen({ navigation }) {
   };
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.h1}>Sign in</Text>
-      <TextInput
-        style={styles.input}
-        placeholder="Email"
-        placeholderTextColor="#8a8f98"
-        autoCapitalize="none"
-        keyboardType="email-address"
-        value={email}
-        onChangeText={setEmail}
-      />
-      <TextInput
-        style={styles.input}
-        placeholder="Password"
-        placeholderTextColor="#8a8f98"
-        secureTextEntry
-        value={password}
-        onChangeText={setPassword}
-      />
-      {error && <Text style={styles.err}>{error}</Text>}
-      <TouchableOpacity style={styles.btn} onPress={submit} disabled={loading}>
-        {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.btnText}>Sign in</Text>}
-      </TouchableOpacity>
-      <TouchableOpacity onPress={() => navigation.navigate('Register')} style={{ marginTop: 16 }}>
-        <Text style={{ color: '#7c3aed', textAlign: 'center' }}>Create an account</Text>
-      </TouchableOpacity>
-    </View>
+    <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <View style={styles.inner}>
+        <View style={styles.logo}>
+          <MaterialCommunityIcons name="music-note" size={30} color="#fff" />
+        </View>
+        <Text style={styles.h1}>Welcome back</Text>
+        <Text style={styles.sub}>Sign in to continue with AudioNest.</Text>
+
+        <View style={styles.inputBox}>
+          <Ionicons name="mail-outline" size={18} color={colors.muted} />
+          <TextInput
+            style={styles.input}
+            placeholder="Email"
+            placeholderTextColor={colors.muted}
+            autoCapitalize="none"
+            keyboardType="email-address"
+            value={email}
+            onChangeText={setEmail}
+          />
+        </View>
+        <View style={styles.inputBox}>
+          <Ionicons name="lock-closed-outline" size={18} color={colors.muted} />
+          <TextInput
+            style={styles.input}
+            placeholder="Password"
+            placeholderTextColor={colors.muted}
+            secureTextEntry
+            value={password}
+            onChangeText={setPassword}
+          />
+        </View>
+
+        {error && <Text style={styles.err}>{error}</Text>}
+
+        <TouchableOpacity style={styles.btn} onPress={submit} disabled={loading} activeOpacity={0.85}>
+          {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.btnText}>Sign in</Text>}
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => navigation.navigate('Register')} style={styles.link}>
+          <Text style={styles.linkText}>New here? <Text style={styles.linkStrong}>Create an account</Text></Text>
+        </TouchableOpacity>
+      </View>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0c0d10', padding: 20, justifyContent: 'center' },
-  h1: { color: '#fff', fontSize: 24, fontWeight: '700', marginBottom: 20 },
-  input: { backgroundColor: '#1a1b20', color: '#fff', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 12, marginBottom: 12, borderWidth: 1, borderColor: '#2a2b31' },
-  err: { color: '#f87171', marginBottom: 12 },
-  btn: { backgroundColor: '#7c3aed', borderRadius: 10, paddingVertical: 14, alignItems: 'center' },
-  btnText: { color: '#fff', fontWeight: '600' }
+  container: { flex: 1, backgroundColor: colors.bg },
+  inner: { flex: 1, padding: 24, justifyContent: 'center', width: '100%', maxWidth: 440, alignSelf: 'center' },
+  logo: {
+    width: 64, height: 64, borderRadius: 20, backgroundColor: colors.accent,
+    alignItems: 'center', justifyContent: 'center', marginBottom: 20,
+    shadowColor: colors.accent, shadowOpacity: 0.45, shadowRadius: 12, shadowOffset: { width: 0, height: 5 }, elevation: 8
+  },
+  h1: { color: colors.text, fontSize: 26, fontWeight: '800' },
+  sub: { color: colors.muted, fontSize: 14, marginTop: 6, marginBottom: 24 },
+  inputBox: {
+    flexDirection: 'row', alignItems: 'center', gap: 10,
+    backgroundColor: colors.surface, borderRadius: radius.md,
+    paddingHorizontal: 14, marginBottom: 12,
+    borderWidth: 1, borderColor: colors.border
+  },
+  input: { flex: 1, color: colors.text, paddingVertical: 13, fontSize: 14 },
+  err: { color: colors.danger, marginBottom: 12, fontSize: 13 },
+  btn: {
+    backgroundColor: colors.accent, borderRadius: radius.md, paddingVertical: 15,
+    alignItems: 'center', marginTop: 6,
+    shadowColor: colors.accent, shadowOpacity: 0.35, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 6
+  },
+  btnText: { color: '#fff', fontWeight: '700', fontSize: 15 },
+  link: { marginTop: 18, alignItems: 'center' },
+  linkText: { color: colors.muted, fontSize: 13 },
+  linkStrong: { color: colors.accent, fontWeight: '700' }
 });
