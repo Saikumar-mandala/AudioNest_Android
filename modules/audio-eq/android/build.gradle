@@ -1,0 +1,29 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.audioeq'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.audioeq"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+  }
+  lintOptions {
+    abortOnError false
+  }
+}
+
+repositories {
+  mavenCentral()
+}
+
+dependencies {
+  // Same media3 version as expo-video, so the ExoPlayer types match.
+  def media3Version = "1.9.1"
+  implementation "androidx.media3:media3-common:$media3Version"
+  implementation "androidx.media3:media3-exoplayer:$media3Version"
+}

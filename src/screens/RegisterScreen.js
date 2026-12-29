@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, TextInput, StyleSheet, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
+import Focusable from '../components/Focusable';
 import { colors, radius } from '../theme';
 
 export default function RegisterScreen({ navigation }) {
@@ -59,12 +60,12 @@ export default function RegisterScreen({ navigation }) {
 
         {error && <Text style={styles.err}>{error}</Text>}
 
-        <TouchableOpacity style={styles.btn} onPress={submit} disabled={loading} activeOpacity={0.85}>
+        <Focusable style={styles.btn} onPress={submit} disabled={loading} activeOpacity={0.85}>
           {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.btnText}>Sign up</Text>}
-        </TouchableOpacity>
-        <TouchableOpacity onPress={() => navigation.navigate('Login')} style={styles.link}>
+        </Focusable>
+        <Focusable onPress={() => navigation.navigate('Login')} style={styles.link}>
           <Text style={styles.linkText}>Already have an account? <Text style={styles.linkStrong}>Sign in</Text></Text>
-        </TouchableOpacity>
+        </Focusable>
       </View>
     </KeyboardAvoidingView>
   );

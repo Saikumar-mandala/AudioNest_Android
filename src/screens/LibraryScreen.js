@@ -1,9 +1,11 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, FlatList, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
+import React, { useCallback, useState } from 'react';
+import { View, Text, FlatList, StyleSheet, ActivityIndicator, ScrollView, RefreshControl } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { usePlayer } from '../context/PlayerContext';
 import { apiFetch } from '../api';
 import MediaCard from '../components/MediaCard';
+import { useLayout } from '../useLayout';
 import { colors } from '../theme';
 
 const SECTIONS = [
@@ -16,6 +18,8 @@ const SECTIONS = [
 
 export default function LibraryScreen({ navigation }) {
   const player = usePlayer();
+  const { isWide } = useLayout();
+  const cardW = isWide ? 180 : 138;
   const [data, setData] = useState({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -37,7 +41,8 @@ export default function LibraryScreen({ navigation }) {
     }
   };
 
-  useEffect(() => { load(); }, []);
+  // Refresh each time the screen is shown, so new plays, ratings and edits appear.
+  useFocusEffect(useCallback(() => { load(); }, []));
 
   const play = (m, list) => {
     player.playItem(m, list);
@@ -50,7 +55,12 @@ export default function LibraryScreen({ navigation }) {
   const allEmpty = Object.values(data).every((v) => !v || !v.length);
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 28 }} showsVerticalScrollIndicator={false}>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={{ paddingBottom: 28, width: '100%', maxWidth: 1440, alignSelf: 'center' }}
+      showsVerticalScrollIndicator={false}
+      refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.accent} colors={[colors.accent]} />}
+    >
       {SECTIONS.map((s) => {
         const list = data[s.key] || [];
         if (!list.length) return null;
@@ -62,8 +72,8 @@ export default function LibraryScreen({ navigation }) {
               data={list}
               keyExtractor={(m) => String(m._id)}
               renderItem={({ item }) => (
-                <View style={{ width: 138, marginRight: 12 }}>
-                  <MediaCard item={item} onPress={() => play(item, list)} />
+                <View style={{ width: cardW, marginRight: 12 }}>
+                  <MediaCard item={item} width={cardW} onPress={() => play(item, list)} />
                 </View>
               )}
               showsHorizontalScrollIndicator={false}

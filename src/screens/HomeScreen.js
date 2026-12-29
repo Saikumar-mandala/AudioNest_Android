@@ -1,7 +1,8 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import {
-  View, Text, FlatList, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, ScrollView
+  View, Text, FlatList, TextInput, StyleSheet, ActivityIndicator, ScrollView, RefreshControl
 } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
@@ -9,6 +10,8 @@ import { usePlayer } from '../context/PlayerContext';
 import { apiFetch } from '../api';
 import MediaCard from '../components/MediaCard';
 import Select from '../components/Select';
+import Focusable from '../components/Focusable';
+import { useLayout } from '../useLayout';
 import { colors, radius } from '../theme';
 
 const KINDS = [
@@ -34,6 +37,9 @@ export default function HomeScreen({ navigation }) {
   const { user, ready, isAdmin } = useAuth();
   const player = usePlayer();
   const insets = useSafeAreaInsets();
+  const { columns, contentWidth } = useLayout();
+  const gap = 14;
+  const cardWidth = (contentWidth - 32 - (columns - 1) * gap) / columns;
   const [items, setItems] = useState([]);
   const [folders, setFolders] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -78,11 +84,14 @@ export default function HomeScreen({ navigation }) {
     }
   };
 
-  useEffect(() => {
-    if (!ready) return;
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, kind, folder, album, singer, tag, year, composer, sort]);
+  // Reload when filters change, and again when the screen gets focus
+  // (for example after an upload or edit on another screen).
+  useFocusEffect(
+    React.useCallback(() => {
+      if (ready) load();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [ready, kind, folder, album, singer, tag, year, composer, sort])
+  );
 
   useEffect(() => {
     if (!ready) return;
@@ -114,15 +123,14 @@ export default function HomeScreen({ navigation }) {
   }
 
   const chip = (key, label, icon, active, onPress, activeStyle) => (
-    <TouchableOpacity
+    <Focusable
       key={key}
       style={[styles.chip, active && (activeStyle || styles.chipActive)]}
       onPress={onPress}
-      activeOpacity={0.8}
     >
       {icon ? <Ionicons name={icon} size={14} color={active ? '#fff' : colors.textDim} /> : null}
       <Text style={[styles.chipText, active && styles.chipTextActive]}>{label}</Text>
-    </TouchableOpacity>
+    </Focusable>
   );
 
   const header = (
@@ -135,12 +143,12 @@ export default function HomeScreen({ navigation }) {
           <Text style={styles.brand}>AudioNest</Text>
           <Text style={styles.brandSub}>Your personal music library</Text>
         </View>
-        <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.navigate('Library')} hitSlop={6}>
+        <Focusable style={styles.iconBtn} onPress={() => navigation.navigate('Library')} hitSlop={6}>
           <Ionicons name="albums-outline" size={22} color={colors.text} />
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.navigate('Settings')} hitSlop={6}>
+        </Focusable>
+        <Focusable style={styles.iconBtn} onPress={() => navigation.navigate('Settings')} hitSlop={6}>
           <Ionicons name="settings-outline" size={22} color={colors.text} />
-        </TouchableOpacity>
+        </Focusable>
       </View>
 
       <Text style={styles.h1}>Your music</Text>
@@ -157,9 +165,9 @@ export default function HomeScreen({ navigation }) {
           returnKeyType="search"
         />
         {q ? (
-          <TouchableOpacity onPress={() => setQ('')} hitSlop={8}>
+          <Focusable onPress={() => setQ('')} hitSlop={8}>
             <Ionicons name="close-circle" size={18} color={colors.muted} />
-          </TouchableOpacity>
+          </Focusable>
         ) : null}
       </View>
 
@@ -196,20 +204,25 @@ export default function HomeScreen({ navigation }) {
   return (
     <View style={styles.container}>
       <FlatList
+        key={`grid-${columns}`}
         data={items}
         keyExtractor={(m) => String(m._id)}
         renderItem={({ item }) => (
           <MediaCard
             item={item}
+            width={cardWidth}
             onPress={() => play(item)}
             onEdit={isAdmin ? () => navigation.navigate('EditMedia', { id: item._id, item }) : undefined}
           />
         )}
-        numColumns={2}
-        columnWrapperStyle={styles.column}
+        numColumns={columns}
+        columnWrapperStyle={[styles.column, { gap }]}
         ListHeaderComponent={header}
-        contentContainerStyle={[styles.listContent, { paddingTop: insets.top + 12, paddingBottom: 28 }]}
+        contentContainerStyle={[styles.listContent, { paddingTop: insets.top + 12, paddingBottom: 28, maxWidth: contentWidth, alignSelf: 'center', width: '100%' }]}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={loading && items.length > 0} onRefresh={load} tintColor={colors.accent} colors={[colors.accent]} />
+        }
         ListEmptyComponent={
           loading ? (
             <View style={styles.empty}>
@@ -236,7 +249,7 @@ export default function HomeScreen({ navigation }) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg },
   listContent: { paddingHorizontal: 0 },
-  column: { paddingHorizontal: 16, justifyContent: 'space-between' },
+  column: { paddingHorizontal: 16, justifyContent: 'flex-start' },
   header: { paddingHorizontal: 16, paddingBottom: 14 },
   brandRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 22 },
   logo: {

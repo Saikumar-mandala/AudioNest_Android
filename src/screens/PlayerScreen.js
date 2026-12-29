@@ -1,13 +1,17 @@
 import React, { useState, useEffect } from 'react';
 import {
-  View, Text, TouchableOpacity, StyleSheet, ScrollView, FlatList, Image,
-  BackHandler, Modal, Pressable, ActivityIndicator, useWindowDimensions
+  View, Text, StyleSheet, ScrollView, FlatList, Image,
+  BackHandler, Modal, Pressable, ActivityIndicator
 } from 'react-native';
 import { VideoView } from 'expo-video';
 import { MaterialCommunityIcons as Icon, Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePlayer, formatTime } from '../context/PlayerContext';
 import { useAuth } from '../context/AuthContext';
+import Focusable from '../components/Focusable';
+import { POSTER_URL, CAPTIONS_URL } from '../config';
+import { parseVtt, cueAt } from '../utils/vtt';
+import { useLayout } from '../useLayout';
 import { colors, radius, cardShadow } from '../theme';
 
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
@@ -42,12 +46,16 @@ export default function PlayerScreen({ navigation }) {
   const p = usePlayer();
   const { isAdmin } = useAuth();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, height, isWide } = useLayout();
   const current = p.current;
   const [showQueue, setShowQueue] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
   const [tracks, setTracks] = useState([]);
   const [activeSub, setActiveSub] = useState(null);
+  const [cues, setCues] = useState([]);
+  // External .vtt subtitles from the backend. expo-video cannot add an outside
+  // subtitle file, so the app draws the active caption over the video.
+  const captionsUrl = CAPTIONS_URL(current);
 
   // Hardware back: go back
   useEffect(() => {
@@ -64,15 +72,31 @@ export default function PlayerScreen({ navigation }) {
     };
     update();
     const sub = p.player?.addListener?.('availableSubtitleTracksChange', update);
-    return () => { try { sub?.remove(); } catch {} };
+    return () => { try { sub?.remove(); } catch {} }
   }, [p.player, current?._id]);
+
+  // Load and parse the external .vtt file for the current video.
+  useEffect(() => {
+    let cancelled = false;
+    setCues([]);
+    if (!captionsUrl) return;
+    (async () => {
+      try {
+        const res = await fetch(captionsUrl);
+        if (!res.ok) return;
+        const text = await res.text();
+        if (!cancelled) setCues(parseVtt(text));
+      } catch {}
+    })();
+    return () => { cancelled = true; };
+  }, [captionsUrl, current?._id]);
 
   if (!current) {
     return (
       <View style={[styles.emptyWrap, { paddingTop: insets.top }]}>
-        <TouchableOpacity style={styles.topBtn} onPress={() => navigation.goBack()}>
+        <Focusable style={styles.topBtn} onPress={() => navigation.goBack()}>
           <Ionicons name="chevron-down" size={26} color={colors.text} />
-        </TouchableOpacity>
+        </Focusable>
         <View style={styles.emptyBody}>
           <Icon name="music-note-off-outline" size={56} color={colors.muted} />
           <Text style={styles.emptyText}>Nothing playing.</Text>
@@ -82,129 +106,185 @@ export default function PlayerScreen({ navigation }) {
   }
 
   const isVideo = current.kind === 'video';
-  const poster = current.posterSrc || current.posterUrl;
+  const poster = POSTER_URL(current);
   const imageUri = poster || p.player?.source;
-  const artSize = Math.min(width - 72, 340);
+  const activeCue = p.captionsOn ? cueAt(cues, p.currentTime) : null;
+  // Video box, with the external caption line on top of it when captions are on.
+  const videoBox = (
+    <View style={styles.videoBox}>
+      <VideoView player={p.player} style={styles.video} contentFit="contain" nativeControls={false} />
+      {activeCue ? (
+        <View pointerEvents="none" style={styles.captionBox}>
+          <Text style={styles.captionText}>{activeCue.text}</Text>
+        </View>
+      ) : null}
+    </View>
+  );
+  // On wide screens (TV, tablet landscape) the cover sits next to the controls.
+  const artSize = isWide
+    ? Math.max(200, Math.min(width * 0.34, height - 180, 430))
+    : Math.min(width - 72, 340);
+
+  const info = (
+    <View style={isWide ? styles.wideInfo : null}>
+      {/* Track info */}
+      <View style={[styles.metaRow, isWide && styles.metaRowWide]}>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.title, isWide && styles.titleWide]} numberOfLines={2}>{current.title}</Text>
+          <Text style={styles.artist} numberOfLines={1}>
+            {current.singer || current.album || 'Unknown artist'}
+          </Text>
+          {(current.hero || current.heroine || current.musicDirector || current.album || current.year || current.languageCategory) ? (
+            <Text style={styles.sub} numberOfLines={1}>
+              {[current.hero && `Hero: ${current.hero}`, current.heroine && `Heroine: ${current.heroine}`, current.musicDirector, current.album, current.year, current.languageCategory].filter(Boolean).join(' · ')}
+            </Text>
+          ) : null}
+          {current.rating ? (
+            <View style={styles.ratingRow}>
+              <Ionicons name="star" size={13} color={colors.warning} />
+              <Text style={styles.ratingText}>{current.rating}/5</Text>
+            </View>
+          ) : null}
+        </View>
+        {isAdmin ? (
+          <Focusable
+            style={styles.editBtn}
+            onPress={() => navigation.navigate('EditMedia', { id: current._id, item: current })}
+            hitSlop={8}
+          >
+            <Icon name="pencil-outline" size={18} color={colors.accent} />
+          </Focusable>
+        ) : null}
+      </View>
+
+      {/* Progress */}
+      <View style={styles.progressWrap}>
+        <SeekBar value={p.currentTime} max={p.duration} onChange={p.seekTo} />
+        <View style={styles.timeRow}>
+          <Text style={styles.time}>{formatTime(p.currentTime)}</Text>
+          <Text style={styles.time}>{formatTime(p.duration)}</Text>
+        </View>
+      </View>
+
+      {/* Primary controls */}
+      <View style={[styles.controls, isWide && styles.controlsWide]}>
+        <Focusable onPress={p.toggleShuffle} style={[styles.sideBtn, p.shuffle && styles.sideBtnActive]}>
+          <Icon name="shuffle" size={22} color={p.shuffle ? colors.accent : colors.textDim} />
+        </Focusable>
+        <Focusable onPress={p.prev} style={styles.skipBtn}>
+          <Icon name="skip-previous" size={36} color={colors.text} />
+        </Focusable>
+        <Focusable onPress={p.togglePlay} style={styles.playBtn} hasTVPreferredFocus>
+          <Icon name={p.playing ? 'pause' : 'play'} size={38} color="#fff" style={{ marginLeft: p.playing ? 0 : 3 }} />
+        </Focusable>
+        <Focusable onPress={p.next} style={styles.skipBtn}>
+          <Icon name="skip-next" size={36} color={colors.text} />
+        </Focusable>
+        <Focusable onPress={p.cycleRepeat} style={[styles.sideBtn, p.repeat !== 'off' && styles.sideBtnActive]}>
+          <Icon name={p.repeat === 'one' ? 'repeat-once' : 'repeat'} size={22} color={p.repeat !== 'off' ? colors.accent : colors.textDim} />
+        </Focusable>
+      </View>
+
+      {/* Quick actions */}
+      <View style={styles.pillRow}>
+        <Focusable style={styles.pill} onPress={() => p.skip(-10)}>
+          <Icon name="rewind-10" size={20} color={colors.text} />
+          <Text style={styles.pillText}>10s</Text>
+        </Focusable>
+        <Focusable style={styles.pill} onPress={() => setShowOptions(true)}>
+          <Icon name="speedometer" size={18} color={colors.text} />
+          <Text style={styles.pillText}>{p.rate}x</Text>
+        </Focusable>
+        <Focusable style={styles.pill} onPress={() => p.skip(10)}>
+          <Icon name="fast-forward-10" size={20} color={colors.text} />
+          <Text style={styles.pillText}>10s</Text>
+        </Focusable>
+        <Focusable style={styles.pill} onPress={() => setShowQueue(true)}>
+          <Icon name="playlist-music" size={20} color={colors.text} />
+          <Text style={styles.pillText}>Queue</Text>
+          <View style={styles.pillBadge}><Text style={styles.pillBadgeText}>{p.queue.length}</Text></View>
+        </Focusable>
+        {captionsUrl ? (
+          <Focusable
+            style={[styles.pill, p.captionsOn && styles.pillActive]}
+            onPress={() => p.setCaptionsOn(!p.captionsOn)}
+          >
+            <Icon name="closed-caption" size={20} color={p.captionsOn ? colors.accent : colors.text} />
+            <Text style={[styles.pillText, p.captionsOn && styles.pillTextActive]}>Captions</Text>
+          </Focusable>
+        ) : null}
+        <Focusable
+          style={[styles.pill, p.eqOn && styles.pillActive]}
+          onPress={() => navigation.navigate('Settings')}
+        >
+          <Icon name="tune-vertical" size={20} color={p.eqOn ? colors.accent : colors.text} />
+          <Text style={[styles.pillText, p.eqOn && styles.pillTextActive]}>Equalizer</Text>
+        </Focusable>
+      </View>
+
+      {p.buffering ? (
+        <View style={styles.bufferingRow}>
+          <ActivityIndicator size="small" color={colors.accent} />
+          <Text style={styles.bufferingText}>Buffering...</Text>
+        </View>
+      ) : null}
+    </View>
+  );
 
   return (
     <View style={styles.container}>
       {/* Top bar */}
       <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
-        <TouchableOpacity style={styles.topBtn} onPress={() => navigation.goBack()} hitSlop={10}>
+        <Focusable style={styles.topBtn} onPress={() => navigation.goBack()} hitSlop={10}>
           <Ionicons name="chevron-down" size={26} color={colors.text} />
-        </TouchableOpacity>
+        </Focusable>
         <Text style={styles.topTitle}>NOW PLAYING</Text>
-        <TouchableOpacity style={styles.topBtn} onPress={() => setShowOptions(true)} hitSlop={10}>
+        <Focusable style={styles.topBtn} onPress={() => setShowOptions(true)} hitSlop={10}>
           <Ionicons name="ellipsis-horizontal" size={24} color={colors.text} />
-        </TouchableOpacity>
+        </Focusable>
       </View>
 
       <ScrollView
-        contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 16) + 12 }]}
+        contentContainerStyle={[
+          styles.content,
+          isWide && styles.contentWide,
+          { paddingBottom: Math.max(insets.bottom, 16) + 12 }
+        ]}
         showsVerticalScrollIndicator={false}
       >
-        {/* Artwork / video */}
-        <View style={styles.artWrap}>
-          {isVideo ? (
-            <View style={styles.videoBox}>
-              <VideoView player={p.player} style={styles.video} contentFit="contain" nativeControls={false} />
-            </View>
-          ) : (
-            <View style={[styles.cover, { width: artSize, height: artSize }]}>
-              {imageUri ? (
-                <Image source={{ uri: imageUri }} style={styles.coverImg} resizeMode="cover" />
-              ) : (
-                <Icon name="music-note" size={80} color={colors.muted} />
+        {isWide ? (
+          <View style={styles.wideRow}>
+            {/* Artwork / video */}
+            <View style={styles.wideArt}>
+              {isVideo ? videoBox : (
+                <View style={[styles.cover, { width: artSize, height: artSize }]}>
+                  {imageUri ? (
+                    <Image source={{ uri: imageUri }} style={styles.coverImg} resizeMode="cover" />
+                  ) : (
+                    <Icon name="music-note" size={80} color={colors.muted} />
+                  )}
+                </View>
               )}
             </View>
-          )}
-        </View>
-
-        {/* Track info */}
-        <View style={styles.metaRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.title} numberOfLines={2}>{current.title}</Text>
-            <Text style={styles.artist} numberOfLines={1}>
-              {current.singer || current.album || 'Unknown artist'}
-            </Text>
-            {(current.album || current.year || current.languageCategory) ? (
-              <Text style={styles.sub} numberOfLines={1}>
-                {[current.album, current.year, current.languageCategory].filter(Boolean).join(' · ')}
-              </Text>
-            ) : null}
-            {current.rating ? (
-              <View style={styles.ratingRow}>
-                <Ionicons name="star" size={13} color={colors.warning} />
-                <Text style={styles.ratingText}>{current.rating}/5</Text>
-              </View>
-            ) : null}
+            {info}
           </View>
-          {isAdmin ? (
-            <TouchableOpacity
-              style={styles.editBtn}
-              onPress={() => navigation.navigate('EditMedia', { id: current._id, item: current })}
-              hitSlop={8}
-            >
-              <Icon name="pencil-outline" size={18} color={colors.accent} />
-            </TouchableOpacity>
-          ) : null}
-        </View>
-
-        {/* Progress */}
-        <View style={styles.progressWrap}>
-          <SeekBar value={p.currentTime} max={p.duration} onChange={p.seekTo} />
-          <View style={styles.timeRow}>
-            <Text style={styles.time}>{formatTime(p.currentTime)}</Text>
-            <Text style={styles.time}>{formatTime(p.duration)}</Text>
-          </View>
-        </View>
-
-        {/* Primary controls */}
-        <View style={styles.controls}>
-          <TouchableOpacity onPress={p.toggleShuffle} style={[styles.sideBtn, p.shuffle && styles.sideBtnActive]}>
-            <Icon name="shuffle" size={22} color={p.shuffle ? colors.accent : colors.textDim} />
-          </TouchableOpacity>
-          <TouchableOpacity onPress={p.prev} style={styles.skipBtn}>
-            <Icon name="skip-previous" size={36} color={colors.text} />
-          </TouchableOpacity>
-          <TouchableOpacity onPress={p.togglePlay} style={styles.playBtn}>
-            <Icon name={p.playing ? 'pause' : 'play'} size={38} color="#fff" style={{ marginLeft: p.playing ? 0 : 3 }} />
-          </TouchableOpacity>
-          <TouchableOpacity onPress={p.next} style={styles.skipBtn}>
-            <Icon name="skip-next" size={36} color={colors.text} />
-          </TouchableOpacity>
-          <TouchableOpacity onPress={p.cycleRepeat} style={[styles.sideBtn, p.repeat !== 'off' && styles.sideBtnActive]}>
-            <Icon name={p.repeat === 'one' ? 'repeat-once' : 'repeat'} size={22} color={p.repeat !== 'off' ? colors.accent : colors.textDim} />
-          </TouchableOpacity>
-        </View>
-
-        {/* Quick actions */}
-        <View style={styles.pillRow}>
-          <TouchableOpacity style={styles.pill} onPress={() => p.skip(-10)}>
-            <Icon name="rewind-10" size={20} color={colors.text} />
-            <Text style={styles.pillText}>10s</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.pill} onPress={() => setShowOptions(true)}>
-            <Icon name="speedometer" size={18} color={colors.text} />
-            <Text style={styles.pillText}>{p.rate}x</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.pill} onPress={() => p.skip(10)}>
-            <Icon name="fast-forward-10" size={20} color={colors.text} />
-            <Text style={styles.pillText}>10s</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.pill} onPress={() => setShowQueue(true)}>
-            <Icon name="playlist-music" size={20} color={colors.text} />
-            <Text style={styles.pillText}>Queue</Text>
-            <View style={styles.pillBadge}><Text style={styles.pillBadgeText}>{p.queue.length}</Text></View>
-          </TouchableOpacity>
-        </View>
-
-        {p.buffering ? (
-          <View style={styles.bufferingRow}>
-            <ActivityIndicator size="small" color={colors.accent} />
-            <Text style={styles.bufferingText}>Buffering...</Text>
-          </View>
-        ) : null}
+        ) : (
+          <>
+            {/* Artwork / video */}
+            <View style={styles.artWrap}>
+              {isVideo ? videoBox : (
+                <View style={[styles.cover, { width: artSize, height: artSize }]}>
+                  {imageUri ? (
+                    <Image source={{ uri: imageUri }} style={styles.coverImg} resizeMode="cover" />
+                  ) : (
+                    <Icon name="music-note" size={80} color={colors.muted} />
+                  )}
+                </View>
+              )}
+            </View>
+            {info}
+          </>
+        )}
       </ScrollView>
 
       {/* Options sheet */}
@@ -215,71 +295,85 @@ export default function PlayerScreen({ navigation }) {
             <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
               <Text style={styles.sheetTitle}>Playback options</Text>
-              <TouchableOpacity onPress={() => setShowOptions(false)} hitSlop={10}>
+              <Focusable onPress={() => setShowOptions(false)} hitSlop={10} hasTVPreferredFocus>
                 <Ionicons name="close" size={22} color={colors.muted} />
-              </TouchableOpacity>
+              </Focusable>
             </View>
             <ScrollView showsVerticalScrollIndicator={false}>
               <Text style={styles.optLabel}>Speed</Text>
               <View style={styles.chips}>
                 {RATES.map((r) => (
-                  <TouchableOpacity
+                  <Focusable
                     key={r}
                     onPress={() => p.setRate(r)}
                     style={[styles.optChip, p.rate === r && styles.optChipActive]}
                   >
                     <Text style={[styles.optChipText, p.rate === r && styles.optChipTextActive]}>{r}x</Text>
-                  </TouchableOpacity>
+                  </Focusable>
                 ))}
               </View>
 
               <Text style={styles.optLabel}>Volume · {Math.round(p.volume * 100)}%</Text>
               <View style={styles.volumeRow}>
-                <TouchableOpacity style={styles.volBtn} onPress={() => p.changeVolume(Math.max(0, p.volume - 0.1))}>
+                <Focusable style={styles.volBtn} onPress={() => p.changeVolume(Math.max(0, p.volume - 0.1))}>
                   <Icon name="volume-minus" size={20} color={colors.text} />
-                </TouchableOpacity>
+                </Focusable>
                 <SeekBar
                   style={{ flex: 1 }}
                   value={p.muted ? 0 : p.volume}
                   max={1}
                   onChange={p.changeVolume}
                 />
-                <TouchableOpacity style={styles.volBtn} onPress={() => p.changeVolume(Math.min(1, p.volume + 0.1))}>
+                <Focusable style={styles.volBtn} onPress={() => p.changeVolume(Math.min(1, p.volume + 0.1))}>
                   <Icon name="volume-plus" size={20} color={colors.text} />
-                </TouchableOpacity>
-                <TouchableOpacity style={[styles.volBtn, p.muted && styles.optChipActive]} onPress={p.toggleMute}>
+                </Focusable>
+                <Focusable style={[styles.volBtn, p.muted && styles.optChipActive]} onPress={p.toggleMute}>
                   <Icon name={p.muted ? 'volume-off' : 'volume-high'} size={20} color={p.muted ? colors.accent : colors.text} />
-                </TouchableOpacity>
+                </Focusable>
               </View>
 
               <Text style={styles.optLabel}>Captions</Text>
               <View style={styles.chips}>
-                <TouchableOpacity
-                  onPress={() => { try { p.player.subtitleTrack = null; } catch {} setActiveSub(null); }}
-                  style={[styles.optChip, activeSub === null && styles.optChipActive]}
+                <Focusable
+                  onPress={() => { try { p.player.subtitleTrack = null; } catch {} setActiveSub(null); p.setCaptionsOn(false); }}
+                  style={[styles.optChip, activeSub === null && !p.captionsOn && styles.optChipActive]}
                 >
-                  <Text style={[styles.optChipText, activeSub === null && styles.optChipTextActive]}>Off</Text>
-                </TouchableOpacity>
+                  <Text style={[styles.optChipText, activeSub === null && !p.captionsOn && styles.optChipTextActive]}>Off</Text>
+                </Focusable>
+                {captionsUrl ? (
+                  <Focusable
+                    onPress={() => {
+                      const on = !p.captionsOn;
+                      p.setCaptionsOn(on);
+                      if (on) { try { p.player.subtitleTrack = null; } catch {} setActiveSub(null); }
+                    }}
+                    style={[styles.optChip, p.captionsOn && styles.optChipActive]}
+                  >
+                    <Text style={[styles.optChipText, p.captionsOn && styles.optChipTextActive]}>
+                      Subtitles (.vtt)
+                    </Text>
+                  </Focusable>
+                ) : null}
                 {tracks.map((t, i) => (
-                  <TouchableOpacity
+                  <Focusable
                     key={i}
-                    onPress={() => { try { p.player.subtitleTrack = t; } catch {} setActiveSub(i); }}
+                    onPress={() => { p.setCaptionsOn(false); try { p.player.subtitleTrack = t; } catch {} setActiveSub(i); }}
                     style={[styles.optChip, activeSub === i && styles.optChipActive]}
                   >
                     <Text style={[styles.optChipText, activeSub === i && styles.optChipTextActive]}>
                       {t.language || t.label || t.name || `Track ${i + 1}`}
                     </Text>
-                  </TouchableOpacity>
+                  </Focusable>
                 ))}
               </View>
 
-              <TouchableOpacity
+              <Focusable
                 style={styles.stopBtn}
                 onPress={() => { setShowOptions(false); p.stop(); navigation.goBack(); }}
               >
                 <Icon name="stop-circle-outline" size={20} color={colors.danger} />
                 <Text style={styles.stopText}>Stop playback</Text>
-              </TouchableOpacity>
+              </Focusable>
             </ScrollView>
           </View>
         </View>
@@ -294,9 +388,9 @@ export default function PlayerScreen({ navigation }) {
             <View style={styles.sheetHeader}>
               <Text style={styles.sheetTitle}>Up next</Text>
               <Text style={styles.sheetCount}>{p.queue.length} tracks</Text>
-              <TouchableOpacity onPress={() => setShowQueue(false)} hitSlop={10}>
+              <Focusable onPress={() => setShowQueue(false)} hitSlop={10} hasTVPreferredFocus>
                 <Ionicons name="close" size={22} color={colors.muted} />
-              </TouchableOpacity>
+              </Focusable>
             </View>
             <FlatList
               data={p.queue}
@@ -305,29 +399,30 @@ export default function PlayerScreen({ navigation }) {
               ListEmptyComponent={<Text style={styles.queueEmpty}>Queue is empty.</Text>}
               renderItem={({ item, index }) => {
                 const active = index === p.index;
-                const thumb = item.posterSrc || item.posterUrl;
+                const thumb = POSTER_URL(item);
                 return (
-                  <TouchableOpacity
-                    style={[styles.qItem, active && styles.qItemActive]}
-                    onPress={() => { p.playItem(item, p.queue); setShowQueue(false); }}
-                    activeOpacity={0.8}
-                  >
-                    {thumb ? (
-                      <Image source={{ uri: thumb }} style={styles.qThumb} />
-                    ) : (
-                      <View style={[styles.qThumb, styles.qThumbFallback]}>
-                        <Icon name={item.kind === 'video' ? 'movie-open-outline' : 'music-note'} size={18} color={colors.muted} />
+                  <View style={[styles.qItem, active && styles.qItemActive]}>
+                    <Focusable
+                      style={styles.qMain}
+                      onPress={() => { p.playItem(item, p.queue); setShowQueue(false); }}
+                    >
+                      {thumb ? (
+                        <Image source={{ uri: thumb }} style={styles.qThumb} />
+                      ) : (
+                        <View style={[styles.qThumb, styles.qThumbFallback]}>
+                          <Icon name={item.kind === 'video' ? 'movie-open-outline' : 'music-note'} size={18} color={colors.muted} />
+                        </View>
+                      )}
+                      <View style={{ flex: 1, marginLeft: 12 }}>
+                        <Text style={[styles.qText, active && styles.qTextActive]} numberOfLines={1}>{item.title}</Text>
+                        <Text style={styles.qSub} numberOfLines={1}>{[item.singer, item.album].filter(Boolean).join(' · ') || 'Unknown artist'}</Text>
                       </View>
-                    )}
-                    <View style={{ flex: 1, marginLeft: 12 }}>
-                      <Text style={[styles.qText, active && styles.qTextActive]} numberOfLines={1}>{item.title}</Text>
-                      <Text style={styles.qSub} numberOfLines={1}>{[item.singer, item.album].filter(Boolean).join(' · ') || 'Unknown artist'}</Text>
-                    </View>
-                    {active ? <Icon name="volume-high" size={18} color={colors.accent} /> : null}
-                    <TouchableOpacity onPress={() => p.removeFromQueue(index)} style={styles.qRemove} hitSlop={8}>
+                      {active ? <Icon name="volume-high" size={18} color={colors.accent} /> : null}
+                    </Focusable>
+                    <Focusable onPress={() => p.removeFromQueue(index)} style={styles.qRemove} hitSlop={8}>
                       <Ionicons name="close" size={18} color={colors.muted} />
-                    </TouchableOpacity>
-                  </TouchableOpacity>
+                    </Focusable>
+                  </View>
                 );
               }}
             />
@@ -344,6 +439,10 @@ const styles = StyleSheet.create({
   topBtn: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
   topTitle: { color: colors.textDim, fontSize: 12, fontWeight: '700', letterSpacing: 2 },
   content: { paddingHorizontal: 24, paddingTop: 10 },
+  contentWide: { paddingHorizontal: 36, paddingTop: 18, maxWidth: 1440, width: '100%', alignSelf: 'center' },
+  wideRow: { flexDirection: 'row', alignItems: 'center', gap: 40 },
+  wideArt: { flex: 1.05, alignItems: 'center', justifyContent: 'center' },
+  wideInfo: { flex: 1 },
 
   artWrap: { alignItems: 'center' },
   cover: {
@@ -357,9 +456,16 @@ const styles = StyleSheet.create({
   coverImg: { width: '100%', height: '100%' },
   videoBox: { width: '100%', aspectRatio: 16 / 9, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: '#000' },
   video: { width: '100%', height: '100%' },
+  captionBox: { position: 'absolute', left: 12, right: 12, bottom: 12, alignItems: 'center' },
+  captionText: {
+    color: '#fff', fontSize: 16, lineHeight: 22, fontWeight: '600', textAlign: 'center',
+    backgroundColor: 'rgba(0,0,0,0.72)', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6, overflow: 'hidden'
+  },
 
   metaRow: { flexDirection: 'row', alignItems: 'flex-start', marginTop: 28 },
+  metaRowWide: { marginTop: 0 },
   title: { color: colors.text, fontSize: 22, fontWeight: '800', lineHeight: 28 },
+  titleWide: { fontSize: 26, lineHeight: 33 },
   artist: { color: colors.textDim, fontSize: 15, fontWeight: '600', marginTop: 6 },
   sub: { color: colors.muted, fontSize: 13, marginTop: 3 },
   ratingRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 },
@@ -375,9 +481,10 @@ const styles = StyleSheet.create({
   time: { color: colors.muted, fontSize: 12, fontVariant: ['tabular-nums'] },
 
   controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 22, paddingHorizontal: 4 },
+  controlsWide: { justifyContent: 'flex-start', gap: 26, paddingHorizontal: 0 },
   sideBtn: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   sideBtnActive: { backgroundColor: colors.accentSoft },
-  skipBtn: { width: 52, height: 52, alignItems: 'center', justifyContent: 'center' },
+  skipBtn: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center' },
   playBtn: {
     width: 72, height: 72, borderRadius: 36, backgroundColor: colors.accent,
     alignItems: 'center', justifyContent: 'center',
@@ -391,6 +498,8 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill, paddingHorizontal: 14, paddingVertical: 9
   },
   pillText: { color: colors.text, fontSize: 13, fontWeight: '600' },
+  pillTextActive: { color: colors.accent },
+  pillActive: { backgroundColor: colors.accentSoft, borderColor: colors.accent },
   pillBadge: { backgroundColor: colors.accentSoft, borderRadius: 8, paddingHorizontal: 6, paddingVertical: 1 },
   pillBadgeText: { color: colors.accent, fontSize: 11, fontWeight: '700' },
 
@@ -401,10 +510,10 @@ const styles = StyleSheet.create({
   emptyBody: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
   emptyText: { color: colors.muted, fontSize: 15 },
 
-  modalRoot: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.6)' },
+  modalRoot: { flex: 1, justifyContent: 'flex-end', alignItems: 'center', backgroundColor: 'rgba(0,0,0,0.6)' },
   sheet: {
     backgroundColor: colors.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24,
-    paddingHorizontal: 20, paddingTop: 10, maxHeight: '82%'
+    paddingHorizontal: 20, paddingTop: 10, maxHeight: '82%', width: '100%', maxWidth: 620, alignSelf: 'center'
   },
   queueSheet: { maxHeight: '72%' },
   sheetHandle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: colors.borderLight, marginBottom: 12 },
@@ -426,13 +535,14 @@ const styles = StyleSheet.create({
   },
   stopText: { color: colors.danger, fontSize: 14, fontWeight: '700' },
 
-  qItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, paddingHorizontal: 8, borderRadius: radius.sm, marginTop: 4 },
+  qItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: 4, paddingHorizontal: 6, borderRadius: radius.sm, marginTop: 4 },
   qItemActive: { backgroundColor: colors.accentSoft },
+  qMain: { flex: 1, flexDirection: 'row', alignItems: 'center', paddingVertical: 4, borderRadius: radius.sm },
   qThumb: { width: 42, height: 42, borderRadius: 8, backgroundColor: colors.surface2 },
   qThumbFallback: { alignItems: 'center', justifyContent: 'center' },
   qText: { color: colors.text, fontSize: 14, fontWeight: '600' },
   qTextActive: { color: colors.accent },
   qSub: { color: colors.muted, fontSize: 12, marginTop: 2 },
-  qRemove: { paddingLeft: 10 },
+  qRemove: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', marginLeft: 4 },
   queueEmpty: { color: colors.muted, textAlign: 'center', paddingVertical: 24 }
 });

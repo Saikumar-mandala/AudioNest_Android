@@ -1,26 +1,30 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, ScrollView } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { usePlayer } from '../context/PlayerContext';
+import { useAuth } from '../context/AuthContext';
+import Focusable from '../components/Focusable';
+import EqualizerPanel from '../components/EqualizerPanel';
 import { colors, radius } from '../theme';
 
-export default function SettingsScreen() {
+export default function SettingsScreen({ navigation }) {
   const p = usePlayer();
+  const { user, isAdmin, logout } = useAuth();
 
   const Option = ({ label, value, onPress }) => (
-    <TouchableOpacity style={styles.row} onPress={onPress} activeOpacity={0.8}>
+    <Focusable style={styles.row} onPress={onPress} activeOpacity={0.8}>
       <Text style={styles.rowLabel}>{label}</Text>
       <View style={styles.valueWrap}>
         <Text style={styles.value}>{value}</Text>
         <MaterialCommunityIcons name="chevron-right" size={18} color={colors.muted} />
       </View>
-    </TouchableOpacity>
+    </Focusable>
   );
 
   const Chip = ({ label, active, onPress }) => (
-    <TouchableOpacity style={[styles.chip, active && styles.chipActive]} onPress={onPress}>
+    <Focusable style={[styles.chip, active && styles.chipActive]} onPress={onPress}>
       <Text style={[styles.chipText, active && styles.chipTextActive]}>{label}</Text>
-    </TouchableOpacity>
+    </Focusable>
   );
 
   return (
@@ -47,23 +51,31 @@ export default function SettingsScreen() {
       </View>
 
       <Text style={styles.section}>Equalizer</Text>
+      <EqualizerPanel />
+
+      <Text style={styles.section}>Account</Text>
       <View style={styles.card}>
-        <View style={styles.noteRow}>
-          <MaterialCommunityIcons name="information-outline" size={15} color={colors.warning} />
-          <Text style={styles.note}>EQ bands are saved, but audio processing is not applied in this build.</Text>
-        </View>
-        <Text style={styles.label}>Bass · {p.bass}</Text>
-        <View style={styles.chips}>
-          {[-2, -1, 0, 1, 2].map((v) => (
-            <Chip key={v} label={String(v)} active={p.bass === v} onPress={() => p.setBass(v)} />
-          ))}
-        </View>
-        <Text style={[styles.label, { marginTop: 12 }]}>Treble · {p.treble}</Text>
-        <View style={styles.chips}>
-          {[-2, -1, 0, 1, 2].map((v) => (
-            <Chip key={v} label={String(v)} active={p.treble === v} onPress={() => p.setTreble(v)} />
-          ))}
-        </View>
+        {user ? (
+          <>
+            <View style={styles.accountRow}>
+              <MaterialCommunityIcons name="account-circle-outline" size={22} color={colors.accent} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.accountEmail} numberOfLines={1}>{user.email}</Text>
+                <Text style={styles.accountRole}>{isAdmin ? 'Admin' : 'User'}</Text>
+              </View>
+            </View>
+            <View style={styles.divider} />
+            <Option label="Sign out" value="" onPress={logout} />
+          </>
+        ) : (
+          <>
+            <Text style={styles.accountGuest}>You are browsing as a guest. Sign in to upload or edit media.</Text>
+            <View style={styles.accountBtns}>
+              <Chip label="Sign in" active onPress={() => navigation.navigate('Login')} />
+              <Chip label="Create account" active={false} onPress={() => navigation.navigate('Register')} />
+            </View>
+          </>
+        )}
       </View>
     </ScrollView>
   );
@@ -91,5 +103,10 @@ const styles = StyleSheet.create({
   chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: radius.pill, backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.border },
   chipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
   chipText: { color: colors.textDim, fontSize: 13, fontWeight: '600' },
-  chipTextActive: { color: '#fff' }
+  chipTextActive: { color: '#fff' },
+  accountRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingBottom: 10 },
+  accountEmail: { color: colors.text, fontSize: 15, fontWeight: '600' },
+  accountRole: { color: colors.muted, fontSize: 12, marginTop: 2 },
+  accountGuest: { color: colors.muted, fontSize: 13, lineHeight: 19, marginBottom: 12 },
+  accountBtns: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 }
 });

@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { apiFetch } from '../api';
+import { apiFetch, setUnauthorizedHandler } from '../api';
 import { getToken, getUser, saveAuth, clearAuth } from '../authStorage';
 
 const AuthContext = createContext(null);
@@ -17,6 +17,15 @@ export function AuthProvider({ children }) {
       setUser(u);
       setReady(true);
     })();
+  }, []);
+
+  // When the server says the token is no longer valid, clear the user here too.
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setToken(null);
+      setUser(null);
+    });
+    return () => setUnauthorizedHandler(null);
   }, []);
 
   const login = async (email, password) => {

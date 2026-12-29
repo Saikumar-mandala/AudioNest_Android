@@ -1,9 +1,14 @@
-import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, ScrollView, Image } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, Text, TextInput, StyleSheet, ActivityIndicator, ScrollView, Image } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../context/AuthContext';
+import { apiFetch } from '../api';
+import { API_BASE, POSTER_URL } from '../config';
+import { getToken } from '../authStorage';
+import Focusable from '../components/Focusable';
+import Select from '../components/Select';
 import { colors, radius } from '../theme';
 
 const LANGS = ['English', 'Hindi', 'Telugu', 'Tamil', 'Kannada', 'Malayalam', 'Gujarati', 'Other'];
@@ -13,16 +18,35 @@ export default function UploadScreen({ navigation }) {
   const [file, setFile] = useState(null);
   const [poster, setPoster] = useState(null);
   const [captions, setCaptions] = useState(null);
+  const [posterFrom, setPosterFrom] = useState('');
+  const [folderId, setFolderId] = useState('');
+  const [newFolderName, setNewFolderName] = useState('');
   const [title, setTitle] = useState('');
   const [singer, setSinger] = useState('');
+  const [hero, setHero] = useState('');
+  const [heroine, setHeroine] = useState('');
   const [album, setAlbum] = useState('');
   const [composer, setComposer] = useState('');
   const [year, setYear] = useState('');
   const [languageCategory, setLanguageCategory] = useState('');
+  const [languageOther, setLanguageOther] = useState('');
   const [tags, setTags] = useState('');
+  const [folders, setFolders] = useState([]);
+  const [posters, setPosters] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
+
+  const loadOptions = async () => {
+    const [fl, ps] = await Promise.all([
+      apiFetch('/api/folders').catch(() => []),
+      apiFetch('/api/posters').catch(() => [])
+    ]);
+    setFolders(Array.isArray(fl) ? fl : []);
+    setPosters(Array.isArray(ps) ? ps : []);
+  };
+
+  useEffect(() => { loadOptions(); }, []);
 
   if (!isAdmin) {
     return <View style={styles.center}><Text style={styles.muted}>Admin only.</Text></View>;
@@ -39,7 +63,7 @@ export default function UploadScreen({ navigation }) {
     const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.8 });
     if (res.canceled) return;
     const a = res.assets?.[0];
-    if (a) setPoster(a);
+    if (a) { setPoster(a); setPosterFrom(''); }
   };
 
   const pickCaptions = async () => {
@@ -49,27 +73,40 @@ export default function UploadScreen({ navigation }) {
     if (a) setCaptions(a);
   };
 
+  const resetForm = () => {
+    setFile(null); setPoster(null); setPosterFrom(''); setCaptions(null);
+    setFolderId(''); setNewFolderName('');
+    setTitle(''); setSinger(''); setHero(''); setHeroine(''); setAlbum('');
+    setComposer(''); setYear(''); setLanguageCategory(''); setLanguageOther(''); setTags('');
+  };
+
   const submit = async () => {
     if (!file) { setError('Pick a file first'); return; }
+    if (folderId === '__new__' && !newFolderName.trim()) { setError('Type a name for the new folder'); return; }
     setLoading(true);
     setError(null);
     setSuccess(null);
     try {
       const form = new FormData();
       form.append('file', { uri: file.uri, name: file.name, type: file.mimeType || 'application/octet-stream' });
+      if (folderId === '__new__') form.append('newFolderName', newFolderName.trim());
+      else if (folderId) form.append('folderId', folderId);
       if (poster) form.append('poster', { uri: poster.uri, name: poster.fileName || 'poster.jpg', type: poster.mimeType || 'image/jpeg' });
+      else if (posterFrom) form.append('posterFrom', posterFrom);
       if (captions) form.append('captions', { uri: captions.uri, name: captions.name, type: captions.mimeType || 'text/vtt' });
       if (title) form.append('title', title);
       if (singer) form.append('singer', singer);
+      if (hero) form.append('hero', hero);
+      if (heroine) form.append('heroine', heroine);
       if (album) form.append('album', album);
       if (composer) form.append('musicDirector', composer);
       if (year) form.append('year', year);
-      if (languageCategory) form.append('languageCategory', languageCategory);
+      const langValue = languageCategory === 'Other' ? languageOther.trim() : languageCategory;
+      if (langValue) form.append('languageCategory', langValue);
       if (tags) tags.split(',').map((t) => t.trim()).filter(Boolean).forEach((t) => form.append('tags', t));
 
-      const token = await (await import('../authStorage')).getToken();
-      const base = (await import('../config')).API_BASE;
-      const res = await fetch(`${base}/api/media/upload`, {
+      const token = await getToken();
+      const res = await fetch(`${API_BASE}/api/media/upload`, {
         method: 'POST',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         body: form
@@ -77,7 +114,8 @@ export default function UploadScreen({ navigation }) {
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(data?.error || 'Upload failed');
       setSuccess('Uploaded: ' + (data.title || ''));
-      setFile(null); setPoster(null); setCaptions(null); setTitle(''); setSinger(''); setAlbum(''); setComposer(''); setYear(''); setTags('');
+      resetForm();
+      loadOptions();
     } catch (e) {
       setError(e.message);
     } finally {
@@ -85,30 +123,70 @@ export default function UploadScreen({ navigation }) {
     }
   };
 
+  const chosenPoster = posters.find((p) => String(p.mediaId) === String(posterFrom));
+  const previewUri = poster ? poster.uri : chosenPoster ? POSTER_URL(chosenPoster) : null;
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
       <Text style={styles.sub}>Add a new song, video, or image to your library.</Text>
 
-      <TouchableOpacity style={[styles.pickBtn, file && styles.pickBtnActive]} onPress={pickFile} activeOpacity={0.85}>
+      <Focusable style={[styles.pickBtn, file && styles.pickBtnActive]} onPress={pickFile}>
         <Ionicons name={file ? 'checkmark-circle' : 'cloud-upload-outline'} size={22} color={file ? colors.success : colors.accent} />
         <Text style={[styles.pickText, file && styles.pickTextActive]} numberOfLines={1}>{file ? file.name : 'Pick file'}</Text>
-      </TouchableOpacity>
+      </Focusable>
 
       <View style={styles.pickRow}>
-        <TouchableOpacity style={[styles.pickSmall, poster && styles.pickBtnActive]} onPress={pickPoster} activeOpacity={0.85}>
+        <Focusable style={[styles.pickSmall, (poster || posterFrom) && styles.pickBtnActive]} onPress={pickPoster}>
           <Ionicons name="image-outline" size={18} color={poster ? colors.success : colors.textDim} />
-          <Text style={styles.pickSmallText} numberOfLines={1}>{poster ? 'Poster selected' : 'Pick poster'}</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={[styles.pickSmall, captions && styles.pickBtnActive]} onPress={pickCaptions} activeOpacity={0.85}>
+          <Text style={styles.pickSmallText} numberOfLines={1}>{poster ? 'Poster selected' : posterFrom ? 'Using existing poster' : 'Pick poster'}</Text>
+        </Focusable>
+        <Focusable style={[styles.pickSmall, captions && styles.pickBtnActive]} onPress={pickCaptions}>
           <Ionicons name="document-text-outline" size={18} color={captions ? colors.success : colors.textDim} />
           <Text style={styles.pickSmallText} numberOfLines={1}>{captions ? 'Captions selected' : 'Pick captions (.vtt)'}</Text>
-        </TouchableOpacity>
+        </Focusable>
       </View>
-      {poster && <Image source={{ uri: poster.uri }} style={styles.posterPreview} />}
+      {previewUri ? <Image source={{ uri: previewUri }} style={styles.posterPreview} /> : null}
+
+      <Text style={styles.section}>Folder</Text>
+      <Select
+        value={folderId}
+        onChange={setFolderId}
+        placeholder="Main folder (no folder)"
+        options={[
+          { value: '', label: 'Main folder (no folder)' },
+          ...folders.map((f) => ({ value: f._id, label: f.name })),
+          { value: '__new__', label: '+ New folder...' }
+        ]}
+      />
+      {folderId === '__new__' ? (
+        <TextInput
+          style={[styles.input, { marginTop: 10 }]}
+          placeholder="New folder name, for example Telugu Songs"
+          value={newFolderName}
+          onChangeText={setNewFolderName}
+          placeholderTextColor={colors.muted}
+        />
+      ) : null}
+      {!poster ? (
+        <>
+          <Text style={[styles.label, { marginTop: 14 }]}>Or reuse an existing poster</Text>
+          <Select
+            value={posterFrom}
+            onChange={(v) => { setPosterFrom(v); if (v) setPoster(null); }}
+            placeholder="No poster"
+            options={[
+              { value: '', label: 'No poster' },
+              ...posters.map((p) => ({ value: p.mediaId, label: `${p.title} (${p.count})` }))
+            ]}
+          />
+        </>
+      ) : null}
 
       <Text style={styles.section}>Details</Text>
       <TextInput style={styles.input} placeholder="Title" value={title} onChangeText={setTitle} placeholderTextColor={colors.muted} />
       <TextInput style={styles.input} placeholder="Singer" value={singer} onChangeText={setSinger} placeholderTextColor={colors.muted} />
+      <TextInput style={styles.input} placeholder="Hero" value={hero} onChangeText={setHero} placeholderTextColor={colors.muted} />
+      <TextInput style={styles.input} placeholder="Heroine" value={heroine} onChangeText={setHeroine} placeholderTextColor={colors.muted} />
       <TextInput style={styles.input} placeholder="Album" value={album} onChangeText={setAlbum} placeholderTextColor={colors.muted} />
       <TextInput style={styles.input} placeholder="Composer / Music director" value={composer} onChangeText={setComposer} placeholderTextColor={colors.muted} />
       <TextInput style={styles.input} placeholder="Year" value={year} onChangeText={setYear} placeholderTextColor={colors.muted} keyboardType="numeric" />
@@ -116,26 +194,29 @@ export default function UploadScreen({ navigation }) {
       <Text style={styles.label}>Language</Text>
       <View style={styles.chips}>
         {LANGS.map((l) => (
-          <TouchableOpacity key={l} style={[styles.chip, languageCategory === l && styles.chipActive]} onPress={() => setLanguageCategory(l)}>
+          <Focusable key={l} style={[styles.chip, languageCategory === l && styles.chipActive]} onPress={() => setLanguageCategory(l)}>
             <Text style={[styles.chipText, languageCategory === l && styles.chipTextActive]}>{l}</Text>
-          </TouchableOpacity>
+          </Focusable>
         ))}
       </View>
+      {languageCategory === 'Other' ? (
+        <TextInput style={styles.input} placeholder="Enter language" value={languageOther} onChangeText={setLanguageOther} placeholderTextColor={colors.muted} />
+      ) : null}
       <TextInput style={styles.input} placeholder="Tags (comma separated)" value={tags} onChangeText={setTags} placeholderTextColor={colors.muted} />
 
       {error && <Text style={styles.err}>{error}</Text>}
       {success && <Text style={styles.ok}>{success}</Text>}
 
-      <TouchableOpacity style={styles.btn} onPress={submit} disabled={loading} activeOpacity={0.85}>
+      <Focusable style={styles.btn} onPress={submit} disabled={loading}>
         {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.btnText}>Upload</Text>}
-      </TouchableOpacity>
+      </Focusable>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg },
-  content: { padding: 16, paddingBottom: 32 },
+  content: { padding: 16, paddingBottom: 32, width: '100%', maxWidth: 760, alignSelf: 'center' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg },
   sub: { color: colors.muted, fontSize: 13, marginBottom: 14 },
   pickBtn: {

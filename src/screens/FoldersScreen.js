@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, FlatList } from 'react-native';
+import { View, Text, TextInput, StyleSheet, ActivityIndicator, FlatList, Alert } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../api';
+import Focusable from '../components/Focusable';
 import { colors, radius } from '../theme';
 
 export default function FoldersScreen() {
@@ -33,6 +34,27 @@ export default function FoldersScreen() {
     finally { setLoading(false); }
   };
 
+  const remove = (folder) => {
+    Alert.alert(
+      'Delete folder?',
+      `"${folder.name}" will be removed from the library and from Google Drive. Only empty folders can be deleted.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            setError(null);
+            try {
+              await apiFetch(`/api/folders/${folder._id}`, { method: 'DELETE' });
+              await load();
+            } catch (e) { setError(e.message); }
+          }
+        }
+      ]
+    );
+  };
+
   if (!isAdmin) return <View style={styles.center}><Text style={styles.muted}>Admin only.</Text></View>;
 
   return (
@@ -43,9 +65,9 @@ export default function FoldersScreen() {
           <Ionicons name="folder-outline" size={18} color={colors.muted} />
           <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="New folder name" placeholderTextColor={colors.muted} />
         </View>
-        <TouchableOpacity style={styles.btn} onPress={create} disabled={loading} activeOpacity={0.85}>
+        <Focusable style={styles.btn} onPress={create} disabled={loading} activeOpacity={0.85}>
           {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.btnText}>Create</Text>}
-        </TouchableOpacity>
+        </Focusable>
       </View>
       {error && <Text style={styles.err}>{error}</Text>}
       <FlatList
@@ -59,8 +81,13 @@ export default function FoldersScreen() {
             <View style={styles.itemIcon}>
               <MaterialCommunityIcons name="folder" size={20} color={colors.accent} />
             </View>
-            <Text style={styles.itemName}>{item.name}</Text>
+            <Text style={styles.itemName} numberOfLines={1}>{item.name}</Text>
             <Text style={styles.itemCount}>{item.itemCount || 0} items</Text>
+            {!item.itemCount ? (
+              <Focusable style={styles.delBtn} onPress={() => remove(item)} hitSlop={6}>
+                <Ionicons name="trash-outline" size={17} color={colors.danger} />
+              </Focusable>
+            ) : null}
           </View>
         )}
       />
@@ -93,5 +120,6 @@ const styles = StyleSheet.create({
   },
   itemName: { color: colors.text, fontWeight: '600', fontSize: 15, flex: 1 },
   itemCount: { color: colors.muted, fontSize: 12 },
+  delBtn: { marginLeft: 10, width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.dangerBg },
   muted: { color: colors.muted, textAlign: 'center', marginTop: 24 }
 });

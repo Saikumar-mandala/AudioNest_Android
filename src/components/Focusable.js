@@ -1,19 +1,31 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Pressable, StyleSheet } from 'react-native';
+import { colors } from '../theme';
 
-// A Pressable that shows a visible focus ring on TV (and hover on web).
-export default function Focusable({ children, style, focusStyle, onPress, disabled, ...rest }) {
-  const [focused, setFocused] = useState(false);
+// Drop-in replacement for TouchableOpacity that shows a clear focus ring
+// when the user moves with a TV remote or keyboard.
+// Extra props: focusStyle (merged when focused) and hasTVPreferredFocus.
+export default function Focusable({
+  children,
+  style,
+  focusStyle,
+  onPress,
+  disabled,
+  activeOpacity, // accepted for compatibility with TouchableOpacity, not used
+  hasTVPreferredFocus,
+  ...rest
+}) {
   return (
     <Pressable
       {...rest}
       disabled={disabled}
       onPress={onPress}
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
+      focusable={!disabled}
+      hasTVPreferredFocus={hasTVPreferredFocus}
       style={(state) => [
         typeof style === 'function' ? style(state) : style,
-        (state.focused || focused) && (focusStyle || styles.focus)
+        state.pressed && styles.pressed,
+        state.focused && [styles.focus, focusStyle]
       ]}
     >
       {children}
@@ -22,5 +34,14 @@ export default function Focusable({ children, style, focusStyle, onPress, disabl
 }
 
 const styles = StyleSheet.create({
-  focus: { borderWidth: 2, borderColor: '#7c3aed' }
+  pressed: { opacity: 0.82 },
+  focus: {
+    borderWidth: 2,
+    borderColor: colors.accent,
+    shadowColor: colors.accent,
+    shadowOpacity: 0.9,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 10
+  }
 });

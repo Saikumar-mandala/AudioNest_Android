@@ -1,13 +1,16 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState } from 'react-native';
 import { useVideoPlayer } from 'expo-video';
 import { apiFetch } from '../api';
-import { STREAM_URL } from '../config';
+import { STREAM_URL, POSTER_URL } from '../config';
+import { EQ_PRESETS, EQ_MIN_DB, EQ_MAX_DB, eqSetEnabled, eqSetBands, eqRescan } from '../native/audioEq';
 
 const PlayerContext = createContext(null);
 
 const SETTINGS_KEY = 'an:player:settings';
 const posKey = (id) => `an:pos:${id}`;
+const clampDb = (v) => Math.max(EQ_MIN_DB, Math.min(EQ_MAX_DB, Math.round(Number(v) || 0)));
 
 function loadSettings() {
   // sync-ish: read cached; actual load in effect
@@ -49,11 +52,13 @@ export function PlayerProvider({ children }) {
   const [captionsOn, setCaptionsOn] = useState(false);
   const [crossfade, setCrossfade] = useState(0);
   const [normalize, setNormalize] = useState(false);
-  const [bass, setBass] = useState(0);
-  const [treble, setTreble] = useState(0);
+  // Real-time equalizer: five bands (60, 230, 910, 3600, 14000 Hz) in dB.
+  const [eqOn, setEqOnState] = useState(false);
+  const [eqBands, setEqBandsState] = useState([0, 0, 0, 0, 0]);
+  const [eqPreset, setEqPresetState] = useState('Flat');
 
   const S = useRef({});
-  S.current = { queue, index, current, repeat, shuffle, volume, muted, rate };
+  S.current = { queue, index, current, repeat, shuffle, volume, muted, rate, crossfade, normalize };
 
   // Load settings
   useEffect(() => {
@@ -66,18 +71,29 @@ export function PlayerProvider({ children }) {
         if (typeof s.rate === 'number') setRateState(s.rate);
         if (typeof s.shuffle === 'boolean') setShuffle(s.shuffle);
         if (['off', 'all', 'one'].includes(s.repeat)) setRepeat(s.repeat);
+        if (typeof s.captionsOn === 'boolean') setCaptionsOn(s.captionsOn);
         if (typeof s.crossfade === 'number') setCrossfade(s.crossfade);
         if (typeof s.normalize === 'boolean') setNormalize(s.normalize);
-        if (typeof s.bass === 'number') setBass(s.bass);
-        if (typeof s.treble === 'number') setTreble(s.treble);
+        if (typeof s.eqOn === 'boolean') setEqOnState(s.eqOn);
+        if (Array.isArray(s.eqBands) && s.eqBands.length === 5) setEqBandsState(s.eqBands.map((v) => clampDb(v)));
+        if (typeof s.eqPreset === 'string') setEqPresetState(s.eqPreset);
       } catch {}
     })();
   }, []);
 
   // Persist settings
   useEffect(() => {
-    AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify({ volume, muted, rate, shuffle, repeat, crossfade, normalize, bass, treble })).catch(() => {});
-  }, [volume, muted, rate, shuffle, repeat, crossfade, normalize, bass, treble]);
+    AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify({ volume, muted, rate, shuffle, repeat, captionsOn, crossfade, normalize, eqOn, eqBands, eqPreset })).catch(() => {});
+  }, [volume, muted, rate, shuffle, repeat, captionsOn, crossfade, normalize, eqOn, eqBands, eqPreset]);
+
+  // Apply the equalizer to the player. The native Android module changes the
+  // sound while it plays, so the audio updates as soon as a band or preset moves.
+  useEffect(() => {
+    if (!eqOn) { eqSetEnabled(false); return; }
+    eqSetEnabled(true);
+    eqSetBands(eqBands);
+    eqRescan();
+  }, [eqOn, eqBands, current?._id]);
 
   // Enable background playback + lock screen notification
   useEffect(() => {
@@ -106,6 +122,15 @@ export function PlayerProvider({ children }) {
     }
   };
 
+  // Save the play position when the app goes to the background.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') savePosNow();
+    });
+    return () => { try { sub.remove(); } catch {} };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [player]);
+
   // Load track
   useEffect(() => {
     if (!current) {
@@ -119,7 +144,7 @@ export function PlayerProvider({ children }) {
           player.metadata = {
             title: current.title,
             artist: [current.singer, current.album].filter(Boolean).join(' • '),
-            artworkUrl: current.posterSrc || current.posterUrl
+            artworkUrl: POSTER_URL(current) || undefined
           };
         } catch {}
         // restore position
@@ -197,6 +222,7 @@ export function PlayerProvider({ children }) {
 
   const goTo = (n, opts = {}) => {
     if (n < 0 || n >= S.current.queue.length) return;
+    savePosNow();
     const cf = S.current.crossfade || crossfade;
     const doSwitch = () => {
       setIndex(n);
@@ -271,6 +297,26 @@ export function PlayerProvider({ children }) {
   };
 
   const toggleShuffle = () => setShuffle((s) => !s);
+
+  // Equalizer controls
+  const setEqOn = (on) => setEqOnState(!!on);
+  const setEqBand = (i, db) => {
+    if (i < 0 || i >= 5) return;
+    const v = clampDb(db);
+    setEqBandsState((prev) => {
+      if (prev[i] === v) return prev;
+      const next = [...prev];
+      next[i] = v;
+      return next;
+    });
+    setEqPresetState('Custom');
+  };
+  const setEqPreset = (name) => {
+    if (!EQ_PRESETS[name]) return;
+    setEqPresetState(name);
+    setEqBandsState([...EQ_PRESETS[name]]);
+    setEqOnState(true);
+  };
 
   const playNext = (item) => {
     const q = [...S.current.queue];
@@ -347,12 +393,13 @@ export function PlayerProvider({ children }) {
     currentTime: status?.currentTime ?? 0,
     duration: status?.duration ?? 0,
     buffering: status?.isBuffering ?? false,
-    volume, muted, rate, shuffle, repeat, captionsOn, crossfade, normalize, bass, treble,
+    volume, muted, rate, shuffle, repeat, captionsOn, crossfade, normalize,
+    eqOn, eqBands, eqPreset,
     playItem, playAll, playNext, addToQueue, removeFromQueue,
     next, prev, togglePlay, seekTo, skip,
     changeVolume, toggleMute, setRate, cycleRepeat, toggleShuffle,
-    setCaptionsOn, setCrossfade, setNormalize, setBass, setTreble, stop, savePosNow
-  }), [player, queue, index, current, status, volume, muted, rate, shuffle, repeat, captionsOn]);
+    setCaptionsOn, setCrossfade, setNormalize, setEqOn, setEqBand, setEqPreset, stop, savePosNow
+  }), [player, queue, index, current, status, volume, muted, rate, shuffle, repeat, captionsOn, crossfade, normalize, eqOn, eqBands, eqPreset]);
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;
 }

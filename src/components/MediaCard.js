@@ -1,13 +1,19 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, Image, StyleSheet } from 'react-native';
+import { View, Text, Image, StyleSheet } from 'react-native';
 import { MaterialCommunityIcons, Ionicons } from '@expo/vector-icons';
+import Focusable from './Focusable';
+import { POSTER_URL } from '../config';
 import { colors, radius } from '../theme';
 
-export default function MediaCard({ item, onPress, onEdit }) {
-  const poster = item.posterSrc || item.posterUrl;
+export default function MediaCard({ item, onPress, onEdit, width }) {
+  const poster = POSTER_URL(item);
   const icon = item.kind === 'video' ? 'movie-open-outline' : item.kind === 'image' ? 'image-outline' : 'music-note';
   return (
-    <TouchableOpacity style={styles.card} onPress={onPress} activeOpacity={0.85}>
+    <Focusable
+      style={[styles.card, width ? { width } : null]}
+      focusStyle={styles.cardFocus}
+      onPress={onPress}
+    >
       <View style={styles.posterWrap}>
         {poster ? (
           <Image source={{ uri: poster }} style={styles.poster} />
@@ -20,21 +26,22 @@ export default function MediaCard({ item, onPress, onEdit }) {
           <Ionicons name={item.kind === 'video' ? 'videocam' : item.kind === 'image' ? 'image' : 'musical-notes'} size={12} color="#fff" />
         </View>
         {onEdit && (
-          <TouchableOpacity style={styles.editBtn} onPress={onEdit} hitSlop={8}>
+          <Focusable style={styles.editBtn} onPress={onEdit} hitSlop={8}>
             <MaterialCommunityIcons name="pencil-outline" size={13} color="#fff" />
-          </TouchableOpacity>
+          </Focusable>
         )}
       </View>
       <Text style={styles.title} numberOfLines={1}>{item.title}</Text>
       <Text style={styles.sub} numberOfLines={1}>
         {[item.singer, item.album].filter(Boolean).join(' · ') || 'No metadata'}
       </Text>
-    </TouchableOpacity>
+    </Focusable>
   );
 }
 
 const styles = StyleSheet.create({
-  card: { width: '48%', marginBottom: 18 },
+  card: { width: '48%', marginBottom: 18, borderRadius: radius.md },
+  cardFocus: { borderColor: colors.accent, transform: [{ scale: 1.04 }], zIndex: 5 },
   posterWrap: { position: 'relative' },
   poster: { width: '100%', aspectRatio: 1, borderRadius: radius.md, backgroundColor: colors.surface2 },
   fallback: { alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border },

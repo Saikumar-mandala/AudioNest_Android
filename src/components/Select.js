@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, Modal, FlatList, StyleSheet } from 'react-native';
+import { View, Text, Pressable, Modal, FlatList, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import Focusable from './Focusable';
 import { colors, radius } from '../theme';
 
 export default function Select({ value, onChange, options = [], placeholder = 'Select', style }) {
@@ -8,33 +9,34 @@ export default function Select({ value, onChange, options = [], placeholder = 'S
   const selected = options.find((o) => String(o.value) === String(value));
   return (
     <View style={style}>
-      <TouchableOpacity style={styles.trigger} onPress={() => setOpen(true)} activeOpacity={0.8}>
+      <Focusable style={styles.trigger} onPress={() => setOpen(true)}>
         <Text style={styles.triggerText} numberOfLines={1}>{selected ? selected.label : placeholder}</Text>
         <Ionicons name="chevron-down" size={16} color={colors.muted} />
-      </TouchableOpacity>
+      </Focusable>
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={() => setOpen(false)}>
+        <Pressable style={styles.backdrop} onPress={() => setOpen(false)}>
           <View style={styles.sheet}>
             <Text style={styles.sheetTitle}>{placeholder}</Text>
             <FlatList
               data={options}
               keyExtractor={(o, i) => String(o.value) + i}
               showsVerticalScrollIndicator={false}
-              renderItem={({ item }) => {
+              renderItem={({ item, index }) => {
                 const active = String(item.value) === String(value);
                 return (
-                  <TouchableOpacity
+                  <Focusable
                     style={[styles.option, active && styles.optionActive]}
+                    hasTVPreferredFocus={index === 0}
                     onPress={() => { onChange(item.value); setOpen(false); }}
                   >
                     <Text style={[styles.optionText, active && styles.optionTextActive]}>{item.label}</Text>
                     {active ? <Ionicons name="checkmark" size={18} color={colors.accent} /> : null}
-                  </TouchableOpacity>
+                  </Focusable>
                 );
               }}
             />
           </View>
-        </TouchableOpacity>
+        </Pressable>
       </Modal>
     </View>
   );
@@ -49,7 +51,7 @@ const styles = StyleSheet.create({
   },
   triggerText: { color: colors.text, fontSize: 13, fontWeight: '600', flex: 1 },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'center', padding: 24 },
-  sheet: { backgroundColor: colors.surface, borderRadius: radius.lg, maxHeight: '65%', padding: 10, borderWidth: 1, borderColor: colors.border },
+  sheet: { backgroundColor: colors.surface, borderRadius: radius.lg, maxHeight: '65%', width: '100%', maxWidth: 520, alignSelf: 'center', padding: 10, borderWidth: 1, borderColor: colors.border },
   sheetTitle: { color: colors.muted, fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.6, paddingHorizontal: 10, paddingVertical: 8 },
   option: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',

@@ -1,10 +1,12 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, Image, StyleSheet } from 'react-native';
+import { View, Text, Image, StyleSheet } from 'react-native';
 import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigationState } from '@react-navigation/native';
+import Focusable from './Focusable';
 import { usePlayer } from '../context/PlayerContext';
 import { navigationRef } from '../navigationRef';
+import { POSTER_URL } from '../config';
 import { colors, radius } from '../theme';
 
 export default function MiniPlayer() {
@@ -16,13 +18,13 @@ export default function MiniPlayer() {
   } catch {}
   if (!p.current || routeName === 'Player') return null;
   const c = p.current;
-  const poster = c.posterSrc || c.posterUrl;
+  const poster = POSTER_URL(c);
   const ratio = p.duration > 0 ? Math.min(1, Math.max(0, p.currentTime / p.duration)) : 0;
   return (
     <View style={[styles.wrap, { marginBottom: Math.max(insets.bottom, 8) }]}>
       <View style={styles.bar}>
         <View style={[styles.progress, { width: `${ratio * 100}%` }]} />
-        <TouchableOpacity style={styles.main} onPress={() => navigationRef.current?.navigate('Player')} activeOpacity={0.85}>
+        <Focusable style={styles.main} onPress={() => navigationRef.current?.navigate('Player')}>
           {poster ? (
             <Image source={{ uri: poster }} style={styles.img} />
           ) : (
@@ -34,25 +36,26 @@ export default function MiniPlayer() {
             <Text style={styles.title} numberOfLines={1}>{c.title}</Text>
             <Text style={styles.sub} numberOfLines={1}>{[c.singer, c.album].filter(Boolean).join(' · ') || 'Now playing'}</Text>
           </View>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={p.prev} style={styles.ctrl} hitSlop={6}>
+        </Focusable>
+        <Focusable onPress={p.prev} style={styles.ctrl} hitSlop={6}>
           <Icon name="skip-previous" size={24} color={colors.textDim} />
-        </TouchableOpacity>
-        <TouchableOpacity onPress={p.togglePlay} style={styles.playBtn} hitSlop={6}>
+        </Focusable>
+        <Focusable onPress={p.togglePlay} style={styles.playBtn} hitSlop={6}>
           <Icon name={p.playing ? 'pause' : 'play'} size={20} color="#fff" style={{ marginLeft: p.playing ? 0 : 2 }} />
-        </TouchableOpacity>
-        <TouchableOpacity onPress={p.next} style={[styles.ctrl, { marginRight: 4 }]} hitSlop={6}>
+        </Focusable>
+        <Focusable onPress={p.next} style={[styles.ctrl, { marginRight: 4 }]} hitSlop={6}>
           <Icon name="skip-next" size={24} color={colors.textDim} />
-        </TouchableOpacity>
+        </Focusable>
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: { paddingHorizontal: 10, paddingTop: 2, backgroundColor: colors.bg },
+  wrap: { paddingHorizontal: 10, paddingTop: 2, backgroundColor: colors.bg, alignItems: 'center' },
   bar: {
     flexDirection: 'row', alignItems: 'center',
+    width: '100%', maxWidth: 960,
     backgroundColor: colors.surface2,
     borderRadius: radius.lg,
     borderWidth: 1, borderColor: colors.border,
