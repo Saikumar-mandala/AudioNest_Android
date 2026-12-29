@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, TextInput, StyleSheet, ActivityIndicator, ScrollView, Image, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../api';
@@ -12,6 +13,7 @@ import { colors, radius } from '../theme';
 const LANGS = ['English', 'Hindi', 'Telugu', 'Tamil', 'Kannada', 'Malayalam', 'Gujarati', 'Other'];
 
 export default function EditMediaScreen({ route, navigation }) {
+  const insets = useSafeAreaInsets();
   const { isAdmin } = useAuth();
   const mediaId = route?.params?.id;
   const passedItem = route?.params?.item;
@@ -132,7 +134,7 @@ export default function EditMediaScreen({ route, navigation }) {
   const previewUri = posterFile ? posterFile.uri : existingPoster;
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+    <ScrollView style={styles.container} contentContainerStyle={[styles.content, { paddingTop: Math.max(insets.top, 8) }]} showsVerticalScrollIndicator={false}>
       <Text style={styles.sub}>Update the details of this media item.</Text>
       <Text style={styles.section}>Details</Text>
       <TextInput style={styles.input} value={title} onChangeText={setTitle} placeholder="Title" placeholderTextColor={colors.muted} />
@@ -206,7 +208,7 @@ export default function EditMediaScreen({ route, navigation }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg },
-  content: { padding: 16, paddingBottom: 32, width: '100%', maxWidth: 760, alignSelf: 'center' },
+  content: { padding: 16, paddingBottom: 32, width: '100%', alignSelf: 'center' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg },
   sub: { color: colors.muted, fontSize: 13, marginBottom: 8 },
   section: { color: colors.muted, fontSize: 12, fontWeight: '700', letterSpacing: 0.8, textTransform: 'uppercase', marginTop: 14, marginBottom: 10 },
@@ -215,7 +217,7 @@ const styles = StyleSheet.create({
   input: {
     backgroundColor: colors.surface, color: colors.text, borderRadius: radius.md,
     paddingHorizontal: 14, paddingVertical: 12, marginBottom: 10,
-    borderWidth: 1, borderColor: colors.border, fontSize: 14
+    borderWidth: 1, borderColor: colors.borderLight, fontSize: 14
   },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
   chip: { paddingHorizontal: 13, paddingVertical: 7, borderRadius: radius.pill, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },

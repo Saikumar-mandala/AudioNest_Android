@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, TextInput, StyleSheet, ActivityIndicator, ScrollView, Image } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../context/AuthContext';
@@ -14,6 +15,7 @@ import { colors, radius } from '../theme';
 const LANGS = ['English', 'Hindi', 'Telugu', 'Tamil', 'Kannada', 'Malayalam', 'Gujarati', 'Other'];
 
 export default function UploadScreen({ navigation }) {
+  const insets = useSafeAreaInsets();
   const { isAdmin } = useAuth();
   const [files, setFiles] = useState([]);
   const [poster, setPoster] = useState(null);
@@ -35,6 +37,7 @@ export default function UploadScreen({ navigation }) {
   const [posters, setPosters] = useState([]);
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState(null);
+  const [fileStatuses, setFileStatuses] = useState([]);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
 
@@ -47,7 +50,19 @@ export default function UploadScreen({ navigation }) {
     setPosters(Array.isArray(ps) ? ps : []);
   };
 
-  useEffect(() => { loadOptions(); }, []);
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const [fl, ps] = await Promise.all([
+        apiFetch('/api/folders').catch(() => []),
+        apiFetch('/api/posters').catch(() => [])
+      ]);
+      if (!active) return;
+      setFolders(Array.isArray(fl) ? fl : []);
+      setPosters(Array.isArray(ps) ? ps : []);
+    })();
+    return () => { active = false; };
+  }, []);
 
   if (!isAdmin) {
     return <View style={styles.center}><Text style={styles.muted}>Admin only.</Text></View>;
@@ -90,6 +105,8 @@ export default function UploadScreen({ navigation }) {
     setFolderId(''); setNewFolderName('');
     setTitle(''); setSinger(''); setHero(''); setHeroine(''); setAlbum('');
     setComposer(''); setYear(''); setLanguageCategory(''); setLanguageOther(''); setTags('');
+    setFileStatuses([]);
+    setProgress(null);
   };
 
   const submit = async () => {
@@ -98,6 +115,8 @@ export default function UploadScreen({ navigation }) {
     setLoading(true);
     setError(null);
     setSuccess(null);
+    setFileStatuses(files.map(() => 'pending'));
+    setProgress({ current: 0, total: files.length, name: files[0]?.name || '' });
     const token = await getToken();
     const uploadedTitles = [];
     const failed = [];
@@ -105,7 +124,8 @@ export default function UploadScreen({ navigation }) {
       // Upload one by one so each file has its own result and errors are clear.
       for (let i = 0; i < files.length; i++) {
         const f = files[i];
-        setProgress(`Uploading ${i + 1} of ${files.length}: ${f.name}`);
+        setProgress({ current: i + 1, total: files.length, name: f.name });
+        setFileStatuses((prev) => prev.map((s, idx) => (idx === i ? 'uploading' : s)));
         try {
           const form = new FormData();
           form.append('file', { uri: f.uri, name: f.name, type: f.mimeType || 'application/octet-stream' });
@@ -134,8 +154,10 @@ export default function UploadScreen({ navigation }) {
           const data = await res.json().catch(() => null);
           if (!res.ok) throw new Error(data?.error || 'Upload failed');
           uploadedTitles.push(data?.title || f.name);
+          setFileStatuses((prev) => prev.map((s, idx) => (idx === i ? 'done' : s)));
         } catch (itemErr) {
           failed.push(`${f.name}: ${itemErr.message || 'Upload failed'}`);
+          setFileStatuses((prev) => prev.map((s, idx) => (idx === i ? 'failed' : s)));
         }
       }
       if (failed.length) setError(`${failed.length} file(s) failed:\n${failed.join('\n')}`);
@@ -156,7 +178,7 @@ export default function UploadScreen({ navigation }) {
   const previewUri = poster ? poster.uri : chosenPoster ? POSTER_URL(chosenPoster) : null;
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+    <ScrollView style={styles.container} contentContainerStyle={[styles.content, { paddingTop: Math.max(insets.top, 8) }]} showsVerticalScrollIndicator={false}>
       <Text style={styles.sub}>Add a new song, video, or image to your library.</Text>
 
       <Focusable style={[styles.pickBtn, files.length && styles.pickBtnActive]} onPress={pickFile}>
@@ -252,7 +274,45 @@ export default function UploadScreen({ navigation }) {
       ) : null}
       <TextInput style={styles.input} placeholder="Tags (comma separated)" value={tags} onChangeText={setTags} placeholderTextColor={colors.muted} />
 
-      {loading && progress ? <Text style={styles.progress}>{progress}</Text> : null}
+      {loading && progress ? (
+        <View style={styles.progressWrap}>
+          <View style={styles.progressTrack}>
+            <View style={[styles.progressFill, { width: `${Math.round((progress.current / progress.total) * 100)}%` }]} />
+          </View>
+          <Text style={styles.progressText}>
+            Uploading {progress.current} of {progress.total}: {progress.name}
+          </Text>
+          <View style={styles.statusList}>
+            {files.map((f, i) => (
+              <View key={`${f.uri}-${i}`} style={styles.statusRow}>
+                <Ionicons
+                  name={
+                    fileStatuses[i] === 'done'
+                      ? 'checkmark-circle'
+                      : fileStatuses[i] === 'failed'
+                      ? 'close-circle'
+                      : fileStatuses[i] === 'uploading'
+                      ? 'cloud-upload-outline'
+                      : 'time-outline'
+                  }
+                  size={16}
+                  color={
+                    fileStatuses[i] === 'done'
+                      ? colors.success
+                      : fileStatuses[i] === 'failed'
+                      ? colors.danger
+                      : fileStatuses[i] === 'uploading'
+                      ? colors.accent
+                      : colors.muted
+                  }
+                />
+                <Text style={styles.statusName} numberOfLines={1}>{f.name}</Text>
+                <Text style={styles.statusText}>{fileStatuses[i] || 'pending'}</Text>
+              </View>
+            ))}
+          </View>
+        </View>
+      ) : null}
       {error && <Text style={styles.err}>{error}</Text>}
       {success && <Text style={styles.ok}>{success}</Text>}
 
@@ -265,7 +325,7 @@ export default function UploadScreen({ navigation }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg },
-  content: { padding: 16, paddingBottom: 32, width: '100%', maxWidth: 760, alignSelf: 'center' },
+  content: { padding: 16, paddingBottom: 32, width: '100%', alignSelf: 'center' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg },
   sub: { color: colors.muted, fontSize: 13, marginBottom: 14 },
   pickBtn: {
@@ -296,7 +356,7 @@ const styles = StyleSheet.create({
   input: {
     backgroundColor: colors.surface, color: colors.text, borderRadius: radius.md,
     paddingHorizontal: 14, paddingVertical: 12, marginBottom: 10,
-    borderWidth: 1, borderColor: colors.border, fontSize: 14
+    borderWidth: 1, borderColor: colors.borderLight, fontSize: 14
   },
   label: { color: colors.textDim, fontSize: 13, fontWeight: '600', marginBottom: 8, marginTop: 4 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
@@ -306,6 +366,14 @@ const styles = StyleSheet.create({
   chipTextActive: { color: '#fff' },
   hint: { color: colors.muted, fontSize: 12, marginBottom: 10, lineHeight: 17 },
   progress: { color: colors.accent, marginBottom: 8, fontSize: 13, fontWeight: '600' },
+  progressWrap: { marginBottom: 12 },
+  progressTrack: { height: 6, borderRadius: 3, backgroundColor: colors.surface3, overflow: 'hidden', marginBottom: 6 },
+  progressFill: { height: '100%', borderRadius: 3, backgroundColor: colors.accent },
+  progressText: { color: colors.accent, fontSize: 13, fontWeight: '600', marginBottom: 8 },
+  statusList: { gap: 6 },
+  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 },
+  statusName: { flex: 1, color: colors.text, fontSize: 13, fontWeight: '600' },
+  statusText: { color: colors.muted, fontSize: 11, textTransform: 'capitalize' },
   err: { color: colors.danger, marginBottom: 10, fontSize: 13 },
   ok: { color: colors.success, marginBottom: 10, fontSize: 13, fontWeight: '600' },
   btn: {

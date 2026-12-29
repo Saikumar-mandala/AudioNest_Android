@@ -61,7 +61,7 @@ const styles = StyleSheet.create({
   selectMarkOn: { backgroundColor: colors.accent, borderColor: colors.accent },
   posterWrap: { position: 'relative' },
   poster: { width: '100%', aspectRatio: 1, borderRadius: radius.md, backgroundColor: colors.surface2 },
-  fallback: { alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border },
+  fallback: { alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface2 },
   badge: {
     position: 'absolute', left: 8, bottom: 8,
     width: 26, height: 26, borderRadius: 13,

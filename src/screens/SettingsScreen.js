@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, Text, StyleSheet, ScrollView } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePlayer } from '../context/PlayerContext';
 import { useAuth } from '../context/AuthContext';
 import Focusable from '../components/Focusable';
@@ -9,6 +10,7 @@ import { colors, radius } from '../theme';
 
 export default function SettingsScreen({ navigation }) {
   const p = usePlayer();
+  const insets = useSafeAreaInsets();
   const { user, isAdmin, logout } = useAuth();
 
   const Option = ({ label, value, onPress }) => (
@@ -28,7 +30,7 @@ export default function SettingsScreen({ navigation }) {
   );
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+    <ScrollView style={styles.container} contentContainerStyle={[styles.content, { paddingTop: Math.max(insets.top, 8) }]} showsVerticalScrollIndicator={false}>
       <Text style={styles.h1}>Playback settings</Text>
       <Text style={styles.sub}>Tune how your music plays on this device.</Text>
 
@@ -86,7 +88,7 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 32 },
   h1: { color: colors.text, fontSize: 22, fontWeight: '800' },
   sub: { color: colors.muted, fontSize: 13, marginTop: 4, marginBottom: 8 },
-  section: { color: colors.muted, fontSize: 12, fontWeight: '700', letterSpacing: 0.8, textTransform: 'uppercase', marginTop: 22, marginBottom: 10 },
+  section: { color: colors.muted, fontSize: 13, fontWeight: '700', letterSpacing: 0.8, textTransform: 'uppercase', marginTop: 22, marginBottom: 10 },
   card: {
     backgroundColor: colors.surface, borderRadius: radius.lg, padding: 14,
     borderWidth: 1, borderColor: colors.border

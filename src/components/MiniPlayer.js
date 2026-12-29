@@ -14,7 +14,7 @@ export default function MiniPlayer() {
   const insets = useSafeAreaInsets();
   let routeName = null;
   try {
-    routeName = useNavigationState((s) => s?.routes?.[s.index]?.name);
+    routeName = useNavigationState((s) => s?.routes?.[s.index]?.name) || null;
   } catch {}
   if (!p.current || routeName === 'Player') return null;
   const c = p.current;
@@ -65,7 +65,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     shadowColor: '#000', shadowOpacity: 0.4, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 8
   },
-  progress: { position: 'absolute', left: 0, top: 0, height: 2, backgroundColor: colors.accent, borderRadius: 1 },
+  progress: { position: 'absolute', left: 0, top: 0, height: 3, backgroundColor: colors.accent, borderRadius: 2 },
   main: { flex: 1, flexDirection: 'row', alignItems: 'center' },
   img: { width: 44, height: 44, borderRadius: 10, backgroundColor: colors.surface3 },
   imgFallback: { alignItems: 'center', justifyContent: 'center' },

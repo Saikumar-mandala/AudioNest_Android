@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, TextInput, StyleSheet, ActivityIndicator, FlatList, Alert } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../api';
 import Focusable from '../components/Focusable';
 import { colors, radius } from '../theme';
 
 export default function FoldersScreen() {
+  const insets = useSafeAreaInsets();
   const { isAdmin } = useAuth();
   const [folders, setFolders] = useState([]);
   const [name, setName] = useState('');
@@ -20,7 +22,18 @@ export default function FoldersScreen() {
     } catch (e) { setError(e.message); }
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const data = await apiFetch('/api/folders');
+        if (active) setFolders(Array.isArray(data) ? data : []);
+      } catch (e) {
+        if (active) setError(e.message);
+      }
+    })();
+    return () => { active = false; };
+  }, []);
 
   const create = async () => {
     if (!name.trim()) return;
@@ -58,7 +71,7 @@ export default function FoldersScreen() {
   if (!isAdmin) return <View style={styles.center}><Text style={styles.muted}>Admin only.</Text></View>;
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { paddingTop: Math.max(insets.top, 16) }]}>
       <Text style={styles.sub}>Organize your media into folders.</Text>
       <View style={styles.row}>
         <View style={styles.inputBox}>
@@ -120,6 +133,6 @@ const styles = StyleSheet.create({
   },
   itemName: { color: colors.text, fontWeight: '600', fontSize: 15, flex: 1 },
   itemCount: { color: colors.muted, fontSize: 12 },
-  delBtn: { marginLeft: 10, width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.dangerBg },
+  delBtn: { marginLeft: 10, width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.dangerBg, borderWidth: 1, borderColor: colors.danger },
   muted: { color: colors.muted, textAlign: 'center', marginTop: 24 }
 });

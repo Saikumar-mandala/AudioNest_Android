@@ -194,6 +194,9 @@ export default function HomeScreen({ navigation }) {
           <Text style={styles.brand}>AudioNest</Text>
           <Text style={styles.brandSub}>Your personal music library</Text>
         </View>
+        <Focusable style={styles.iconBtn} onPress={() => navigation.navigate('Library', { kind: 'video' })} hitSlop={6}>
+          <Ionicons name="film-outline" size={22} color={colors.text} />
+        </Focusable>
         <Focusable style={styles.iconBtn} onPress={() => navigation.navigate('Library')} hitSlop={6}>
           <Ionicons name="albums-outline" size={22} color={colors.text} />
         </Focusable>
@@ -295,12 +298,12 @@ export default function HomeScreen({ navigation }) {
             </View>
           ) : error ? (
             <View style={styles.empty}>
-              <Ionicons name="cloud-offline-outline" size={38} color={colors.danger} />
+              <Ionicons name="cloud-offline-outline" size={48} color={colors.danger} />
               <Text style={styles.err}>{error}</Text>
             </View>
           ) : (
             <View style={styles.empty}>
-              <MaterialCommunityIcons name="music-box-outline" size={46} color={colors.muted} />
+              <MaterialCommunityIcons name="music-box-outline" size={48} color={colors.muted} />
               <Text style={styles.muted}>No media yet.</Text>
             </View>
           )
@@ -355,7 +358,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 8,
     backgroundColor: colors.surface, borderRadius: radius.md,
     paddingHorizontal: 14, marginTop: 16,
-    borderWidth: 1, borderColor: colors.border
+    borderWidth: 1, borderColor: colors.borderLight
   },
   search: { flex: 1, color: colors.text, paddingVertical: 12, fontSize: 14 },
   chipRow: { paddingTop: 14, paddingBottom: 4, gap: 8 },
@@ -365,7 +368,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border
   },
   chipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
-  chipSoftActive: { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+  chipSoftActive: { backgroundColor: 'rgba(139,92,246,0.24)', borderColor: colors.accent },
   chipText: { color: colors.textDim, fontSize: 13, fontWeight: '600' },
   chipTextActive: { color: '#fff' },
   filters: {

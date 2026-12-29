@@ -21,9 +21,8 @@ export default function BottomTabBar() {
   const insets = useSafeAreaInsets();
   let routeName = null;
   try {
-    routeName = useNavigationState((s) => s?.routes?.[s.index]?.name);
+    routeName = useNavigationState((s) => s?.routes?.[s.index]?.name) || null;
   } catch {}
-
   // Hidden on the full-screen player, sign-in screens and edit screen.
   if (!TAB_ROUTES.includes(routeName)) return null;
 
@@ -76,17 +75,17 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 4,
+    paddingVertical: 6,
     gap: 2,
     borderRadius: 14,
-    marginHorizontal: 6
+    marginHorizontal: 4
   },
-  tabActive: { backgroundColor: colors.accentSoft },
+  tabActive: { backgroundColor: 'rgba(139,92,246,0.22)' },
   tabFocus: { borderWidth: 2, borderColor: colors.accent },
   indicator: {
     position: 'absolute',
-    top: -6,
-    width: 30,
+    top: 0,
+    width: 28,
     height: 3,
     borderRadius: 2,
     backgroundColor: colors.accent
@@ -98,7 +97,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center'
   },
-  iconWrapActive: { backgroundColor: 'rgba(139,92,246,0.22)' },
+  iconWrapActive: { backgroundColor: 'rgba(139,92,246,0.35)' },
   label: { color: colors.muted, fontSize: 11, fontWeight: '600' },
-  labelActive: { color: colors.accent, fontWeight: '800' }
+  labelActive: { color: colors.accent, fontWeight: '800', fontSize: 12 }
 });

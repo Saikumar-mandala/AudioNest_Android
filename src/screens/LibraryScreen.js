@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState, useEffect } from 'react';
 import { View, Text, FlatList, StyleSheet, ActivityIndicator, ScrollView, RefreshControl, Alert, TouchableOpacity } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -16,6 +16,8 @@ const BOOKMARKS_KEY = 'an:bookmarks';
 
 const CATEGORIES = [
   { key: 'songs', label: 'All Songs', icon: 'musical-notes', color: '#5b6bd6' },
+  { key: 'audio', label: 'Audio Songs', icon: 'musical-notes', color: '#5b6bd6' },
+  { key: 'video', label: 'Video Songs', icon: 'movie-open-outline', color: '#b91c1c' },
   { key: 'folders', label: 'Folders', icon: 'folder', color: '#3f8efc' },
   { key: 'hierarchy', label: 'Folders Hierarchy', icon: 'git-branch', color: '#3f6ffc' },
   { key: 'albums', label: 'Albums', icon: 'albums', color: '#6c63d8' },
@@ -44,7 +46,7 @@ const GROUP_META = {
   composers: { title: 'Composers', field: 'musicDirector', param: 'composer', icon: 'person' }
 };
 
-export default function LibraryScreen({ navigation }) {
+export default function LibraryScreen({ navigation, route }) {
   const { isAdmin } = useAuth();
   const player = usePlayer();
   const insets = useSafeAreaInsets();
@@ -100,6 +102,11 @@ export default function LibraryScreen({ navigation }) {
     load();
     loadBookmarks();
   }, []));
+  useEffect(() => {
+    if (route?.params?.kind && ['audio', 'video'].includes(route.params.kind)) {
+      setCat(route.params.kind);
+    }
+  }, [route?.params?.kind]);
 
   const uniq = (vals) => [...new Set(vals.filter(Boolean).map(String))].sort();
 
@@ -215,11 +222,13 @@ export default function LibraryScreen({ navigation }) {
   // ---------- category views ----------
   if (cat) {
     const meta = GROUP_META[cat];
-    const showSongs = cat === 'songs' || cat === 'recentlyadded' || cat === 'mostplayed' || cat === 'toprated' || cat === 'lowrated' || cat === 'recentlyplayed' || cat === 'bookmarks';
+    const showSongs = cat === 'songs' || cat === 'audio' || cat === 'video' || cat === 'recentlyadded' || cat === 'mostplayed' || cat === 'toprated' || cat === 'lowrated' || cat === 'recentlyplayed' || cat === 'bookmarks';
 
     let list = [];
     let title = CATEGORIES.find((c) => c.key === cat)?.label || 'Library';
     if (cat === 'songs') list = songsFor({ folder: folderParam, album: albumParam, singer: singerParam, tag: tagParam, year: yearParam, composer: composerParam });
+    else if (cat === 'audio') list = items.filter((m) => m.kind === 'audio');
+    else if (cat === 'video') list = items.filter((m) => m.kind === 'video');
     else if (cat === 'recentlyadded') list = [...items].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
     else if (cat === 'mostplayed') list = items.filter((m) => Number(m.playCount || 0) > 0).sort((a, b) => Number(b.playCount || 0) - Number(a.playCount || 0));
     else if (cat === 'toprated') list = items.filter((m) => Number(m.rating || 0) > 0).sort((a, b) => Number(b.rating) - Number(a.rating));
@@ -232,7 +241,7 @@ export default function LibraryScreen({ navigation }) {
 
     return (
       <View style={styles.container}>
-        <ScrollView contentContainerStyle={{ paddingBottom: selectionMode ? 96 : 28 }} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.accent} colors={[colors.accent]} />}>
+        <ScrollView contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: selectionMode ? 96 : 28 }} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.accent} colors={[colors.accent]} />}>
           <View style={styles.header}>
             <View style={styles.row}>
               <Focusable style={styles.backBtn} onPress={backToMenu} hitSlop={6}>
@@ -279,7 +288,7 @@ export default function LibraryScreen({ navigation }) {
                     onEdit={isAdmin && !selectionMode ? () => navigation.navigate('EditMedia', { id: item._id, item }) : undefined}
                   />
                 )}
-                ListEmptyComponent={<View style={styles.empty}><MaterialCommunityIcons name="music-box-outline" size={46} color={colors.muted} /><Text style={styles.muted}>Nothing here yet.</Text></View>}
+                ListEmptyComponent={<View style={styles.empty}><MaterialCommunityIcons name="music-box-outline" size={48} color={colors.muted} /><Text style={styles.muted}>Nothing here yet.</Text></View>}
               />
             </View>
           )}
@@ -318,7 +327,7 @@ export default function LibraryScreen({ navigation }) {
           {meta && (
             (() => {
               const groups = groupsFor(meta);
-              if (groups.length === 0) return <View style={styles.empty}><MaterialCommunityIcons name="inbox-outline" size={46} color={colors.muted} /><Text style={styles.muted}>{meta.empty || 'Nothing here yet.'}</Text></View>;
+              if (groups.length === 0) return <View style={styles.empty}><MaterialCommunityIcons name="inbox-outline" size={48} color={colors.muted} /><Text style={styles.muted}>{meta.empty || 'Nothing here yet.'}</Text></View>;
               return (
                 <View style={styles.listCard}>
                   {groups.map((g) => (
@@ -330,7 +339,7 @@ export default function LibraryScreen({ navigation }) {
           )}
 
           {cat === 'queue' && (
-            (player.queue || []).length === 0 ? <View style={styles.empty}><MaterialCommunityIcons name="playlist-play" size={46} color={colors.muted} /><Text style={styles.muted}>Queue is empty.</Text></View> : (
+            (player.queue || []).length === 0 ? <View style={styles.empty}><MaterialCommunityIcons name="playlist-play" size={48} color={colors.muted} /><Text style={styles.muted}>Queue is empty.</Text></View> : (
               <View style={styles.listCard}>
                 {(player.queue || []).map((m, i) => (
                   <Focusable key={`${m._id}-${i}`} style={styles.rowItem} onPress={() => { player.loadIndex ? player.loadIndex(i, true) : player.playItem(m, player.queue); navigation.navigate('Player'); }}>
@@ -343,8 +352,8 @@ export default function LibraryScreen({ navigation }) {
             )
           )}
 
-          {cat === 'playlists' && <View style={styles.empty}><MaterialCommunityIcons name="playlist-play" size={46} color={colors.muted} /><Text style={styles.muted}>Playlists are not ready yet.</Text></View>}
-          {cat === 'streams' && <View style={styles.empty}><MaterialCommunityIcons name="radio" size={46} color={colors.muted} /><Text style={styles.muted}>No streams yet.</Text></View>}
+          {cat === 'playlists' && <View style={styles.empty}><MaterialCommunityIcons name="playlist-play" size={48} color={colors.muted} /><Text style={styles.muted}>Playlists are not ready yet.</Text></View>}
+          {cat === 'streams' && <View style={styles.empty}><MaterialCommunityIcons name="radio" size={48} color={colors.muted} /><Text style={styles.muted}>No streams yet.</Text></View>}
         </ScrollView>
 
         {selectionMode && (
@@ -363,7 +372,7 @@ export default function LibraryScreen({ navigation }) {
   const menuCounts = counts;
   return (
     <View style={styles.container}>
-      <ScrollView contentContainerStyle={{ paddingBottom: selectionMode ? 96 : 28, paddingHorizontal: 16 }} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.accent} colors={[colors.accent]} />}>
+      <ScrollView contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: selectionMode ? 96 : 28, paddingHorizontal: 16 }} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.accent} colors={[colors.accent]} />}>
         <View style={styles.menuHeader}>
           <Text style={styles.title}>Library</Text>
           {isAdmin && (

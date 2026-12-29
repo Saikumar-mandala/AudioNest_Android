@@ -109,7 +109,7 @@ export default function PlayerScreen({ navigation }) {
           <Ionicons name="chevron-down" size={26} color={colors.text} />
         </Focusable>
         <View style={styles.emptyBody}>
-          <Icon name="music-note-off-outline" size={56} color={colors.muted} />
+          <Icon name="music-note-off-outline" size={48} color={colors.muted} />
           <Text style={styles.emptyText}>Nothing playing.</Text>
         </View>
       </View>
@@ -490,7 +490,7 @@ const styles = StyleSheet.create({
     ...cardShadow
   },
   coverImg: { width: '100%', height: '100%' },
-  videoBox: { width: '100%', aspectRatio: 16 / 9, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: '#000' },
+  videoBox: { width: '100%', alignSelf: 'center', aspectRatio: 16 / 9, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: '#000' },
   video: { width: '100%', height: '100%' },
   captionBox: { position: 'absolute', left: 12, right: 12, bottom: 12, alignItems: 'center' },
   captionText: {

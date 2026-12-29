@@ -85,7 +85,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 10,
     backgroundColor: colors.surface, borderRadius: radius.md,
     paddingHorizontal: 14, marginBottom: 12,
-    borderWidth: 1, borderColor: colors.border
+    borderWidth: 1, borderColor: colors.borderLight
   },
   input: { flex: 1, color: colors.text, paddingVertical: 13, fontSize: 14 },
   err: { color: colors.danger, marginBottom: 12, fontSize: 13 },

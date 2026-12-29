@@ -47,7 +47,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8,
     backgroundColor: colors.surface2, borderRadius: radius.md,
     paddingHorizontal: 12, paddingVertical: 11,
-    borderWidth: 1, borderColor: colors.border, minWidth: 120
+    borderWidth: 1, borderColor: colors.border, minWidth: 160
   },
   triggerText: { color: colors.text, fontSize: 13, fontWeight: '600', flex: 1 },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'center', padding: 24 },
