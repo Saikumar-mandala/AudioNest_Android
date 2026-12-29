@@ -6,6 +6,7 @@ import {
 import { VideoView } from 'expo-video';
 import { MaterialCommunityIcons as Icon, Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { usePlayer, formatTime } from '../context/PlayerContext';
 import { useAuth } from '../context/AuthContext';
 import Focusable from '../components/Focusable';
@@ -15,6 +16,7 @@ import { useLayout } from '../useLayout';
 import { colors, radius, cardShadow } from '../theme';
 
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const BOOKMARKS_KEY = 'an:bookmarks';
 
 function SeekBar({ value, max, onChange, activeColor = colors.accent, style }) {
   const [width, setWidth] = useState(0);
@@ -50,6 +52,7 @@ export default function PlayerScreen({ navigation }) {
   const current = p.current;
   const [showQueue, setShowQueue] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
+  const [bookmarked, setBookmarked] = useState(false);
   const [tracks, setTracks] = useState([]);
   const [activeSub, setActiveSub] = useState(null);
   const [cues, setCues] = useState([]);
@@ -78,6 +81,14 @@ export default function PlayerScreen({ navigation }) {
   // Load and parse the external .vtt file for the current video.
   useEffect(() => {
     let cancelled = false;
+    setBookmarked(false);
+    (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(BOOKMARKS_KEY);
+        const saved = raw ? JSON.parse(raw) : [];
+        if (!cancelled && Array.isArray(saved) && current?._id && saved.includes(current._id)) setBookmarked(true);
+      } catch {}
+    })();
     setCues([]);
     if (!captionsUrl) return;
     (async () => {
@@ -109,6 +120,24 @@ export default function PlayerScreen({ navigation }) {
   const poster = POSTER_URL(current);
   const imageUri = poster || p.player?.source;
   const activeCue = p.captionsOn ? cueAt(cues, p.currentTime) : null;
+  const nextTrack = (() => {
+    const q = p.queue;
+    const i = p.index;
+    if (!Array.isArray(q) || q.length === 0) return null;
+    if (i + 1 < q.length) return q[i + 1];
+    if (p.repeat === 'all') return q[0];
+    return null;
+  })();
+  const toggleBookmark = async () => {
+    try {
+      const raw = await AsyncStorage.getItem(BOOKMARKS_KEY);
+      const saved = raw ? JSON.parse(raw) : [];
+      const arr = Array.isArray(saved) ? saved : [];
+      const next = bookmarked ? arr.filter((id) => id !== current._id) : [...arr, current._id];
+      await AsyncStorage.setItem(BOOKMARKS_KEY, JSON.stringify(next));
+      setBookmarked(!bookmarked);
+    } catch {}
+  };
   // Video box, with the external caption line on top of it when captions are on.
   const videoBox = (
     <View style={styles.videoBox}>
@@ -144,6 +173,9 @@ export default function PlayerScreen({ navigation }) {
               <Ionicons name="star" size={13} color={colors.warning} />
               <Text style={styles.ratingText}>{current.rating}/5</Text>
             </View>
+          ) : null}
+          {nextTrack ? (
+            <Text style={styles.nextUp} numberOfLines={1}>Up next: {nextTrack.title}</Text>
           ) : null}
         </View>
         {isAdmin ? (
@@ -213,6 +245,10 @@ export default function PlayerScreen({ navigation }) {
             <Text style={[styles.pillText, p.captionsOn && styles.pillTextActive]}>Captions</Text>
           </Focusable>
         ) : null}
+        <Focusable style={[styles.pill, bookmarked && styles.pillActive]} onPress={toggleBookmark}>
+          <Ionicons name={bookmarked ? 'bookmark' : 'bookmark-outline'} size={20} color={bookmarked ? colors.accent : colors.text} />
+          <Text style={[styles.pillText, bookmarked && styles.pillTextActive]}>Bookmark</Text>
+        </Focusable>
         <Focusable
           style={[styles.pill, p.eqOn && styles.pillActive]}
           onPress={() => navigation.navigate('Settings')}
@@ -468,6 +504,7 @@ const styles = StyleSheet.create({
   titleWide: { fontSize: 26, lineHeight: 33 },
   artist: { color: colors.textDim, fontSize: 15, fontWeight: '600', marginTop: 6 },
   sub: { color: colors.muted, fontSize: 13, marginTop: 3 },
+  nextUp: { color: colors.accent, fontSize: 12, marginTop: 6, fontWeight: '600' },
   ratingRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 },
   ratingText: { color: colors.warning, fontSize: 12, fontWeight: '600' },
   editBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center', marginLeft: 12, marginTop: 2 },
@@ -480,8 +517,8 @@ const styles = StyleSheet.create({
   timeRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 2 },
   time: { color: colors.muted, fontSize: 12, fontVariant: ['tabular-nums'] },
 
-  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 22, paddingHorizontal: 4 },
-  controlsWide: { justifyContent: 'flex-start', gap: 26, paddingHorizontal: 0 },
+  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 18, marginTop: 22, paddingHorizontal: 4 },
+  controlsWide: { justifyContent: 'center', gap: 26, paddingHorizontal: 0 },
   sideBtn: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   sideBtnActive: { backgroundColor: colors.accentSoft },
   skipBtn: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center' },

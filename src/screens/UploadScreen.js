@@ -15,7 +15,7 @@ const LANGS = ['English', 'Hindi', 'Telugu', 'Tamil', 'Kannada', 'Malayalam', 'G
 
 export default function UploadScreen({ navigation }) {
   const { isAdmin } = useAuth();
-  const [file, setFile] = useState(null);
+  const [files, setFiles] = useState([]);
   const [poster, setPoster] = useState(null);
   const [captions, setCaptions] = useState(null);
   const [posterFrom, setPosterFrom] = useState('');
@@ -34,6 +34,7 @@ export default function UploadScreen({ navigation }) {
   const [folders, setFolders] = useState([]);
   const [posters, setPosters] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [progress, setProgress] = useState(null);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
 
@@ -53,10 +54,21 @@ export default function UploadScreen({ navigation }) {
   }
 
   const pickFile = async () => {
-    const res = await DocumentPicker.getDocumentAsync({ type: ['audio/*', 'video/*', 'image/*'] });
+    // Pick many files at once for bulk upload.
+    const res = await DocumentPicker.getDocumentAsync({ type: ['audio/*', 'video/*', 'image/*'], multiple: true });
     if (res.canceled) return;
-    const a = res.assets?.[0];
-    if (a) { setFile(a); if (!title) setTitle(a.name); }
+    const picked = (res.assets || []).filter(Boolean);
+    if (!picked.length) return;
+    setFiles((prev) => {
+      const seen = new Set(prev.map((f) => `${f.name}:${f.size}:${f.uri}`));
+      return [...prev, ...picked.filter((f) => !seen.has(`${f.name}:${f.size}:${f.uri}`))];
+    });
+    if (picked.length === 1 && !title) setTitle(picked[0].name);
+    setSuccess(null);
+  };
+
+  const removeFile = (index) => {
+    setFiles((prev) => prev.filter((_, i) => i !== index));
   };
 
   const pickPoster = async () => {
@@ -74,52 +86,69 @@ export default function UploadScreen({ navigation }) {
   };
 
   const resetForm = () => {
-    setFile(null); setPoster(null); setPosterFrom(''); setCaptions(null);
+    setFiles([]); setPoster(null); setPosterFrom(''); setCaptions(null);
     setFolderId(''); setNewFolderName('');
     setTitle(''); setSinger(''); setHero(''); setHeroine(''); setAlbum('');
     setComposer(''); setYear(''); setLanguageCategory(''); setLanguageOther(''); setTags('');
   };
 
   const submit = async () => {
-    if (!file) { setError('Pick a file first'); return; }
+    if (!files.length) { setError('Pick at least one file first'); return; }
     if (folderId === '__new__' && !newFolderName.trim()) { setError('Type a name for the new folder'); return; }
     setLoading(true);
     setError(null);
     setSuccess(null);
+    const token = await getToken();
+    const uploadedTitles = [];
+    const failed = [];
     try {
-      const form = new FormData();
-      form.append('file', { uri: file.uri, name: file.name, type: file.mimeType || 'application/octet-stream' });
-      if (folderId === '__new__') form.append('newFolderName', newFolderName.trim());
-      else if (folderId) form.append('folderId', folderId);
-      if (poster) form.append('poster', { uri: poster.uri, name: poster.fileName || 'poster.jpg', type: poster.mimeType || 'image/jpeg' });
-      else if (posterFrom) form.append('posterFrom', posterFrom);
-      if (captions) form.append('captions', { uri: captions.uri, name: captions.name, type: captions.mimeType || 'text/vtt' });
-      if (title) form.append('title', title);
-      if (singer) form.append('singer', singer);
-      if (hero) form.append('hero', hero);
-      if (heroine) form.append('heroine', heroine);
-      if (album) form.append('album', album);
-      if (composer) form.append('musicDirector', composer);
-      if (year) form.append('year', year);
-      const langValue = languageCategory === 'Other' ? languageOther.trim() : languageCategory;
-      if (langValue) form.append('languageCategory', langValue);
-      if (tags) tags.split(',').map((t) => t.trim()).filter(Boolean).forEach((t) => form.append('tags', t));
+      // Upload one by one so each file has its own result and errors are clear.
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        setProgress(`Uploading ${i + 1} of ${files.length}: ${f.name}`);
+        try {
+          const form = new FormData();
+          form.append('file', { uri: f.uri, name: f.name, type: f.mimeType || 'application/octet-stream' });
+          if (folderId === '__new__') form.append('newFolderName', newFolderName.trim());
+          else if (folderId) form.append('folderId', folderId);
+          if (poster) form.append('poster', { uri: poster.uri, name: poster.fileName || 'poster.jpg', type: poster.mimeType || 'image/jpeg' });
+          else if (posterFrom) form.append('posterFrom', posterFrom);
+          if (captions) form.append('captions', { uri: captions.uri, name: captions.name, type: captions.mimeType || 'text/vtt' });
+          // In bulk mode each file uses its own name as the title.
+          if (files.length === 1 && title) form.append('title', title);
+          if (singer) form.append('singer', singer);
+          if (hero) form.append('hero', hero);
+          if (heroine) form.append('heroine', heroine);
+          if (album) form.append('album', album);
+          if (composer) form.append('musicDirector', composer);
+          if (year) form.append('year', year);
+          const langValue = languageCategory === 'Other' ? languageOther.trim() : languageCategory;
+          if (langValue) form.append('languageCategory', langValue);
+          if (tags) tags.split(',').map((t) => t.trim()).filter(Boolean).forEach((t) => form.append('tags', t));
 
-      const token = await getToken();
-      const res = await fetch(`${API_BASE}/api/media/upload`, {
-        method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        body: form
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(data?.error || 'Upload failed');
-      setSuccess('Uploaded: ' + (data.title || ''));
-      resetForm();
-      loadOptions();
+          const res = await fetch(`${API_BASE}/api/media/upload`, {
+            method: 'POST',
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+            body: form
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok) throw new Error(data?.error || 'Upload failed');
+          uploadedTitles.push(data?.title || f.name);
+        } catch (itemErr) {
+          failed.push(`${f.name}: ${itemErr.message || 'Upload failed'}`);
+        }
+      }
+      if (failed.length) setError(`${failed.length} file(s) failed:\n${failed.join('\n')}`);
+      if (uploadedTitles.length) {
+        setSuccess(`Uploaded ${uploadedTitles.length} of ${files.length} item(s).`);
+        resetForm();
+        loadOptions();
+      }
     } catch (e) {
       setError(e.message);
     } finally {
       setLoading(false);
+      setProgress(null);
     }
   };
 
@@ -130,10 +159,26 @@ export default function UploadScreen({ navigation }) {
     <ScrollView style={styles.container} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
       <Text style={styles.sub}>Add a new song, video, or image to your library.</Text>
 
-      <Focusable style={[styles.pickBtn, file && styles.pickBtnActive]} onPress={pickFile}>
-        <Ionicons name={file ? 'checkmark-circle' : 'cloud-upload-outline'} size={22} color={file ? colors.success : colors.accent} />
-        <Text style={[styles.pickText, file && styles.pickTextActive]} numberOfLines={1}>{file ? file.name : 'Pick file'}</Text>
+      <Focusable style={[styles.pickBtn, files.length && styles.pickBtnActive]} onPress={pickFile}>
+        <Ionicons name={files.length ? 'checkmark-circle' : 'cloud-upload-outline'} size={22} color={files.length ? colors.success : colors.accent} />
+        <Text style={[styles.pickText, files.length && styles.pickTextActive]} numberOfLines={1}>
+          {files.length ? `${files.length} file(s) selected — tap to add more` : 'Pick files (select many at once)'}
+        </Text>
       </Focusable>
+      {files.length > 0 ? (
+        <View style={styles.fileList}>
+          {files.map((f, i) => (
+            <View key={`${f.uri}-${i}`} style={styles.fileRow}>
+              <Ionicons name="musical-notes-outline" size={16} color={colors.accent} />
+              <Text style={styles.fileName} numberOfLines={1}>{f.name}</Text>
+              {f.size ? <Text style={styles.fileSize}>{(f.size / 1024 / 1024).toFixed(1)} MB</Text> : null}
+              <Focusable onPress={() => removeFile(i)} hitSlop={8} style={styles.fileRemove} accessibilityLabel={`Remove ${f.name}`}>
+                <Ionicons name="close" size={16} color={colors.muted} />
+              </Focusable>
+            </View>
+          ))}
+        </View>
+      ) : null}
 
       <View style={styles.pickRow}>
         <Focusable style={[styles.pickSmall, (poster || posterFrom) && styles.pickBtnActive]} onPress={pickPoster}>
@@ -183,6 +228,9 @@ export default function UploadScreen({ navigation }) {
       ) : null}
 
       <Text style={styles.section}>Details</Text>
+      {files.length > 1 ? (
+        <Text style={styles.hint}>Each file uses its own file name as the title. The details below apply to all selected files.</Text>
+      ) : null}
       <TextInput style={styles.input} placeholder="Title" value={title} onChangeText={setTitle} placeholderTextColor={colors.muted} />
       <TextInput style={styles.input} placeholder="Singer" value={singer} onChangeText={setSinger} placeholderTextColor={colors.muted} />
       <TextInput style={styles.input} placeholder="Hero" value={hero} onChangeText={setHero} placeholderTextColor={colors.muted} />
@@ -204,11 +252,12 @@ export default function UploadScreen({ navigation }) {
       ) : null}
       <TextInput style={styles.input} placeholder="Tags (comma separated)" value={tags} onChangeText={setTags} placeholderTextColor={colors.muted} />
 
+      {loading && progress ? <Text style={styles.progress}>{progress}</Text> : null}
       {error && <Text style={styles.err}>{error}</Text>}
       {success && <Text style={styles.ok}>{success}</Text>}
 
       <Focusable style={styles.btn} onPress={submit} disabled={loading}>
-        {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.btnText}>Upload</Text>}
+        {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.btnText}>{files.length > 1 ? `Upload ${files.length} files` : 'Upload'}</Text>}
       </Focusable>
     </ScrollView>
   );
@@ -227,6 +276,14 @@ const styles = StyleSheet.create({
   pickBtnActive: { borderColor: colors.border, borderStyle: 'solid' },
   pickText: { color: colors.textDim, fontWeight: '600', flex: 1 },
   pickTextActive: { color: colors.text },
+  fileList: {
+    backgroundColor: colors.surface, borderRadius: radius.md, padding: 8, marginBottom: 10,
+    borderWidth: 1, borderColor: colors.border, gap: 2
+  },
+  fileRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 5, paddingHorizontal: 4 },
+  fileName: { flex: 1, color: colors.text, fontSize: 13, fontWeight: '600' },
+  fileSize: { color: colors.muted, fontSize: 11 },
+  fileRemove: { width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
   pickRow: { flexDirection: 'row', gap: 10, marginBottom: 12 },
   pickSmall: {
     flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6,
@@ -247,6 +304,8 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
   chipText: { color: colors.textDim, fontSize: 12, fontWeight: '600' },
   chipTextActive: { color: '#fff' },
+  hint: { color: colors.muted, fontSize: 12, marginBottom: 10, lineHeight: 17 },
+  progress: { color: colors.accent, marginBottom: 8, fontSize: 13, fontWeight: '600' },
   err: { color: colors.danger, marginBottom: 10, fontSize: 13 },
   ok: { color: colors.success, marginBottom: 10, fontSize: 13, fontWeight: '600' },
   btn: {

@@ -1,39 +1,86 @@
-import React, { useCallback, useState } from 'react';
-import { View, Text, FlatList, StyleSheet, ActivityIndicator, ScrollView, RefreshControl } from 'react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import { View, Text, FlatList, StyleSheet, ActivityIndicator, ScrollView, RefreshControl, Alert, TouchableOpacity } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useAuth } from '../context/AuthContext';
 import { usePlayer } from '../context/PlayerContext';
 import { apiFetch } from '../api';
 import MediaCard from '../components/MediaCard';
+import Focusable from '../components/Focusable';
 import { useLayout } from '../useLayout';
-import { colors } from '../theme';
+import { colors, radius } from '../theme';
 
-const SECTIONS = [
-  { key: 'plays', title: 'Most played' },
-  { key: 'last_played', title: 'Recently played' },
-  { key: 'rating_desc', title: 'Top rated' },
-  { key: 'rating_asc', title: 'Low rated' },
-  { key: 'newest', title: 'Newest' }
+const BOOKMARKS_KEY = 'an:bookmarks';
+
+const CATEGORIES = [
+  { key: 'songs', label: 'All Songs', icon: 'musical-notes', color: '#5b6bd6' },
+  { key: 'folders', label: 'Folders', icon: 'folder', color: '#3f8efc' },
+  { key: 'hierarchy', label: 'Folders Hierarchy', icon: 'git-branch', color: '#3f6ffc' },
+  { key: 'albums', label: 'Albums', icon: 'albums', color: '#6c63d8' },
+  { key: 'artists', label: 'Artists', icon: 'mic', color: '#6f5fd0' },
+  { key: 'albumartists', label: 'Album Artists', icon: 'people', color: '#7b6bd6' },
+  { key: 'genres', label: 'Genres', icon: 'pricetag', color: '#8a5fa8' },
+  { key: 'years', label: 'Years', icon: 'calendar', color: '#3aa5b5' },
+  { key: 'composers', label: 'Composers', icon: 'person', color: '#2f8f6b' },
+  { key: 'playlists', label: 'Playlists', icon: 'list', color: '#b06a5a' },
+  { key: 'streams', label: 'Streams', icon: 'radio', color: '#5aa87a' },
+  { key: 'queue', label: 'Queue', icon: 'reorder-three', color: '#8a8a4a' },
+  { key: 'bookmarks', label: 'Bookmarks', icon: 'bookmark', color: '#4f7ef0' },
+  { key: 'mostplayed', label: 'Most Played', icon: 'play-circle', color: '#b57edc' },
+  { key: 'toprated', label: 'Top Rated', icon: 'star', color: '#5f8a8b' },
+  { key: 'lowrated', label: 'Low Rated', icon: 'star-outline', color: '#4a5259' },
+  { key: 'recentlyplayed', label: 'Recently Played', icon: 'time', color: '#4c5bb5' },
+  { key: 'recentlyadded', label: 'Recently Added', icon: 'add-circle', color: '#4a7a4a' }
 ];
 
+const GROUP_META = {
+  albums: { title: 'Albums', field: 'album', param: 'album', icon: 'albums' },
+  artists: { title: 'Artists', field: 'singer', param: 'singer', icon: 'mic' },
+  albumartists: { title: 'Album Artists', field: 'singer', param: 'singer', icon: 'people' },
+  genres: { title: 'Genres', field: 'tags', param: 'tag', icon: 'pricetag' },
+  years: { title: 'Years', field: 'year', param: 'year', icon: 'calendar' },
+  composers: { title: 'Composers', field: 'musicDirector', param: 'composer', icon: 'person' }
+};
+
 export default function LibraryScreen({ navigation }) {
+  const { isAdmin } = useAuth();
   const player = usePlayer();
-  const { isWide } = useLayout();
+  const insets = useSafeAreaInsets();
+  const { isWide, columns, contentWidth } = useLayout();
   const cardW = isWide ? 180 : 138;
-  const [data, setData] = useState({});
-  const [loading, setLoading] = useState(false);
+  const gap = 14;
+  const gridCardW = (contentWidth - 32 - (columns - 1) * gap) / columns;
+
+  const [items, setItems] = useState([]);
+  const [folders, setFolders] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [bookmarkIds, setBookmarkIds] = useState([]);
+
+  const [cat, setCat] = useState('');
+  const [folderParam, setFolderParam] = useState('');
+  const [albumParam, setAlbumParam] = useState('');
+  const [singerParam, setSingerParam] = useState('');
+  const [tagParam, setTagParam] = useState('');
+  const [yearParam, setYearParam] = useState('');
+  const [composerParam, setComposerParam] = useState('');
+
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [deleting, setDeleting] = useState(false);
 
   const load = async () => {
     setLoading(true);
     setError(null);
     try {
-      const results = await Promise.all(
-        SECTIONS.map((s) => apiFetch('/api/media', { params: { sort: s.key === 'newest' ? undefined : s.key, limit: 12 } }).catch(() => []))
-      );
-      const map = {};
-      SECTIONS.forEach((s, i) => { map[s.key] = Array.isArray(results[i]) ? results[i] : results[i]?.items || []; });
-      setData(map);
+      const [media, fl] = await Promise.all([
+        apiFetch('/api/media'),
+        apiFetch('/api/folders').catch(() => [])
+      ]);
+      setItems(Array.isArray(media) ? media : media?.items || []);
+      setFolders(Array.isArray(fl) ? fl : []);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -41,61 +88,378 @@ export default function LibraryScreen({ navigation }) {
     }
   };
 
-  // Refresh each time the screen is shown, so new plays, ratings and edits appear.
-  useFocusEffect(useCallback(() => { load(); }, []));
-
-  const play = (m, list) => {
-    player.playItem(m, list);
-    navigation.navigate('Player');
+  const loadBookmarks = async () => {
+    try {
+      const raw = await AsyncStorage.getItem(BOOKMARKS_KEY);
+      const saved = raw ? JSON.parse(raw) : [];
+      setBookmarkIds(Array.isArray(saved) ? saved : []);
+    } catch { setBookmarkIds([]); }
   };
+
+  useFocusEffect(useCallback(() => {
+    load();
+    loadBookmarks();
+  }, []));
+
+  const uniq = (vals) => [...new Set(vals.filter(Boolean).map(String))].sort();
+
+  const stats = useMemo(() => {
+    const genreVals = items.flatMap((m) => (Array.isArray(m.tags) ? m.tags : []));
+    const folderCounts = {};
+    folders.forEach((f) => { folderCounts[String(f._id)] = items.filter((m) => String(m.folder?._id) === String(f._id)).length; });
+    folderCounts.none = items.filter((m) => !m.folder).length;
+    return {
+      songs: items.length,
+      folders: folders.length,
+      hierarchy: folders.length,
+      albums: uniq(items.map((m) => m.album)).length,
+      artists: uniq(items.map((m) => m.singer)).length,
+      albumartists: uniq(items.map((m) => m.singer)).length,
+      genres: uniq(genreVals).length,
+      years: uniq(items.map((m) => m.year)).length,
+      composers: uniq(items.map((m) => m.musicDirector)).length,
+      mostplayed: items.filter((m) => Number(m.playCount || 0) > 0).length,
+      toprated: items.filter((m) => Number(m.rating || 0) > 0).length,
+      lowrated: items.filter((m) => m.rating !== undefined).length,
+      recentlyplayed: items.filter((m) => m.lastPlayedAt).length,
+      recentlyadded: items.length,
+      bookmarks: bookmarkIds.filter((id) => items.some((m) => m._id === id)).length,
+      folderCounts
+    };
+  }, [items, folders, bookmarkIds]);
+
+  const songsFor = (filter) => {
+    let list = [...items];
+    if (filter.folder === 'none') list = list.filter((m) => !m.folder);
+    else if (filter.folder) list = list.filter((m) => String(m.folder?._id) === filter.folder);
+    if (filter.album) list = list.filter((m) => String(m.album) === filter.album);
+    if (filter.singer) list = list.filter((m) => String(m.singer) === filter.singer);
+    if (filter.tag) list = list.filter((m) => Array.isArray(m.tags) && m.tags.includes(filter.tag));
+    if (filter.year) list = list.filter((m) => String(m.year) === filter.year);
+    if (filter.composer) list = list.filter((m) => String(m.musicDirector) === filter.composer);
+    return list;
+  };
+
+  const groupsFor = (meta) => {
+    const map = new Map();
+    for (const m of items) {
+      const value = meta.field === 'tags' ? (Array.isArray(m.tags) ? m.tags : []) : [m[meta.field]];
+      for (const v of value) {
+        if (v === undefined || v === null || String(v).trim() === '') continue;
+        const key = String(v);
+        if (!map.has(key)) map.set(key, 0);
+        map.set(key, map.get(key) + 1);
+      }
+    }
+    return [...map.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => a.name.localeCompare(b.name));
+  };
+
+  const go = (nextCat, params = {}) => {
+    setCat(nextCat);
+    setFolderParam(params.folder || '');
+    setAlbumParam(params.album || '');
+    setSingerParam(params.singer || '');
+    setTagParam(params.tag || '');
+    setYearParam(params.year || '');
+    setComposerParam(params.composer || '');
+  };
+
+  const backToMenu = () => {
+    setCat('');
+    setFolderParam(''); setAlbumParam(''); setSingerParam(''); setTagParam(''); setYearParam(''); setComposerParam('');
+  };
+
+  const activeFilterLabel = () => {
+    if (folderParam) return folderParam === 'none' ? 'Main folder' : (folders.find((f) => f._id === folderParam)?.name || 'Folder');
+    if (albumParam) return albumParam;
+    if (singerParam) return singerParam;
+    if (tagParam) return tagParam;
+    if (yearParam) return yearParam;
+    if (composerParam) return composerParam;
+    return '';
+  };
+
+  // selection (admin)
+  const toggleSelectMode = () => { setSelectionMode((v) => !v); setSelectedIds([]); };
+  const toggleSelected = (id) => setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  const allItems = useMemo(() => items, [items]);
+  const allSelected = allItems.length > 0 && selectedIds.length === allItems.length;
+  const toggleSelectAll = () => setSelectedIds(allSelected ? [] : allItems.map((m) => m._id));
+  const deleteSelected = () => {
+    if (!selectedIds.length || deleting) return;
+    Alert.alert('Delete selected items?', `This deletes ${selectedIds.length} item(s). Cannot be undone.`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: async () => {
+        setDeleting(true);
+        try {
+          const res = await apiFetch('/api/media/bulk', { method: 'DELETE', body: { ids: selectedIds } });
+          const deleted = res?.deleted ?? res?.deletedIds?.length ?? 0;
+          const failed = res?.failed?.length || 0;
+          setSelectedIds([]); setSelectionMode(false);
+          if (failed) Alert.alert('Some items were not deleted', `${deleted} deleted. ${failed} failed.`);
+          await load();
+        } catch (e) { Alert.alert('Delete failed', e.message || 'Could not delete.'); }
+        finally { setDeleting(false); }
+      }}
+    ]);
+  };
+
+  const play = (m, list) => { player.playItem(m, list || [m]); navigation.navigate('Player'); };
+  const playAll = (list, opts) => { player.playAll(list, opts); navigation.navigate('Player'); };
 
   if (loading) return <View style={styles.center}><ActivityIndicator color={colors.accent} /></View>;
   if (error) return <View style={styles.center}><Text style={styles.err}>{error}</Text></View>;
 
-  const allEmpty = Object.values(data).every((v) => !v || !v.length);
+  const counts = stats;
 
-  return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={{ paddingBottom: 28, width: '100%', maxWidth: 1440, alignSelf: 'center' }}
-      showsVerticalScrollIndicator={false}
-      refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.accent} colors={[colors.accent]} />}
-    >
-      {SECTIONS.map((s) => {
-        const list = data[s.key] || [];
-        if (!list.length) return null;
-        return (
-          <View key={s.key} style={styles.section}>
-            <Text style={styles.sectionTitle}>{s.title}</Text>
-            <FlatList
-              horizontal
-              data={list}
-              keyExtractor={(m) => String(m._id)}
-              renderItem={({ item }) => (
-                <View style={{ width: cardW, marginRight: 12 }}>
-                  <MediaCard item={item} width={cardW} onPress={() => play(item, list)} />
-                </View>
-              )}
-              showsHorizontalScrollIndicator={false}
-            />
+  // ---------- category views ----------
+  if (cat) {
+    const meta = GROUP_META[cat];
+    const showSongs = cat === 'songs' || cat === 'recentlyadded' || cat === 'mostplayed' || cat === 'toprated' || cat === 'lowrated' || cat === 'recentlyplayed' || cat === 'bookmarks';
+
+    let list = [];
+    let title = CATEGORIES.find((c) => c.key === cat)?.label || 'Library';
+    if (cat === 'songs') list = songsFor({ folder: folderParam, album: albumParam, singer: singerParam, tag: tagParam, year: yearParam, composer: composerParam });
+    else if (cat === 'recentlyadded') list = [...items].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    else if (cat === 'mostplayed') list = items.filter((m) => Number(m.playCount || 0) > 0).sort((a, b) => Number(b.playCount || 0) - Number(a.playCount || 0));
+    else if (cat === 'toprated') list = items.filter((m) => Number(m.rating || 0) > 0).sort((a, b) => Number(b.rating) - Number(a.rating));
+    else if (cat === 'lowrated') list = [...items].sort((a, b) => Number(a.rating || 0) - Number(b.rating || 0));
+    else if (cat === 'recentlyplayed') list = items.filter((m) => m.lastPlayedAt).sort((a, b) => new Date(b.lastPlayedAt) - new Date(a.lastPlayedAt));
+    else if (cat === 'bookmarks') list = items.filter((m) => bookmarkIds.includes(m._id));
+    else if (cat === 'queue') list = player.queue || [];
+
+    const subtitle = activeFilterLabel();
+
+    return (
+      <View style={styles.container}>
+        <ScrollView contentContainerStyle={{ paddingBottom: selectionMode ? 96 : 28 }} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.accent} colors={[colors.accent]} />}>
+          <View style={styles.header}>
+            <View style={styles.row}>
+              <Focusable style={styles.backBtn} onPress={backToMenu} hitSlop={6}>
+                <Ionicons name="arrow-back" size={20} color={colors.text} />
+              </Focusable>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.title}>{title}</Text>
+                <Text style={styles.sub}>{showSongs ? `${list.length} song${list.length === 1 ? '' : 's'}` : ''}{showSongs && subtitle ? ` • ${subtitle}` : ''}</Text>
+              </View>
+            </View>
+            {showSongs && list.length > 0 && (
+              <View style={styles.actionRow}>
+                <Focusable style={styles.actionBtn} onPress={() => playAll(list)}>
+                  <Ionicons name="play" size={16} color="#fff" /><Text style={styles.actionText}>Play all</Text>
+                </Focusable>
+                <Focusable style={styles.actionBtn} onPress={() => playAll(list, { shuffle: true })}>
+                  <Ionicons name="shuffle" size={16} color="#fff" /><Text style={styles.actionText}>Shuffle</Text>
+                </Focusable>
+              </View>
+            )}
+            {subtitle ? (
+              <Focusable style={styles.clearBtn} onPress={() => go(cat)}>
+                <Ionicons name="close" size={14} color={colors.textDim} /><Text style={styles.clearText}>Clear filter</Text>
+              </Focusable>
+            ) : null}
           </View>
-        );
-      })}
-      {allEmpty && (
-        <View style={styles.center}>
-          <MaterialCommunityIcons name="music-box-outline" size={46} color={colors.muted} />
-          <Text style={styles.muted}>No media yet.</Text>
+
+          {showSongs && (
+            <View style={styles.gridWrap}>
+              <FlatList
+                data={list}
+                keyExtractor={(m) => String(m._id)}
+                numColumns={columns}
+                scrollEnabled={false}
+                columnWrapperStyle={{ gap }}
+                contentContainerStyle={{ paddingHorizontal: 16, gap }}
+                renderItem={({ item }) => (
+                  <MediaCard
+                    item={item}
+                    width={gridCardW}
+                    selectable={selectionMode}
+                    selected={selectedIds.includes(item._id)}
+                    onPress={() => (selectionMode ? toggleSelected(item._id) : play(item, list))}
+                    onEdit={isAdmin && !selectionMode ? () => navigation.navigate('EditMedia', { id: item._id, item }) : undefined}
+                  />
+                )}
+                ListEmptyComponent={<View style={styles.empty}><MaterialCommunityIcons name="music-box-outline" size={46} color={colors.muted} /><Text style={styles.muted}>Nothing here yet.</Text></View>}
+              />
+            </View>
+          )}
+
+          {cat === 'folders' && (
+            <View style={styles.listCard}>
+              {folders.length === 0 ? <Text style={styles.muted}>No folders yet. Create one from Admin.</Text> : (
+                <>
+                  <RowItem icon="folder" label="Main folder" count={stats.folderCounts.none} onPress={() => go('songs', { folder: 'none' })} />
+                  {folders.map((f) => <RowItem key={f._id} icon="folder" label={f.name} count={stats.folderCounts[String(f._id)] ?? f.itemCount} onPress={() => go('songs', { folder: f._id })} />)}
+                </>
+              )}
+            </View>
+          )}
+
+          {cat === 'hierarchy' && (
+            <View style={styles.listCard}>
+              {folders.length === 0 ? <Text style={styles.muted}>No folders yet.</Text> : (
+                <>
+                  <Text style={styles.groupTitle}>Main folder ({stats.folderCounts.none})</Text>
+                  <View style={{ marginLeft: 16, borderLeftWidth: 1, borderLeftColor: colors.border, paddingLeft: 12 }}>
+                    {folders.map((f) => (
+                      <Focusable key={f._id} style={styles.rowItem} onPress={() => go('songs', { folder: f._id })}>
+                        <Ionicons name="corner-down-right" size={14} color={colors.muted} />
+                        <Ionicons name="folder" size={16} color={colors.accent} />
+                        <Text style={styles.rowLabel}>{f.name}</Text>
+                        <Text style={styles.rowCount}>{stats.folderCounts[String(f._id)] ?? f.itemCount}</Text>
+                      </Focusable>
+                    ))}
+                  </View>
+                </>
+              )}
+            </View>
+          )}
+
+          {meta && (
+            (() => {
+              const groups = groupsFor(meta);
+              if (groups.length === 0) return <View style={styles.empty}><MaterialCommunityIcons name="inbox-outline" size={46} color={colors.muted} /><Text style={styles.muted}>{meta.empty || 'Nothing here yet.'}</Text></View>;
+              return (
+                <View style={styles.listCard}>
+                  {groups.map((g) => (
+                    <RowItem key={g.name} icon={meta.icon || 'pricetag'} label={g.name} count={g.count} onPress={() => go('songs', { [meta.param]: g.name })} />
+                  ))}
+                </View>
+              );
+            })()
+          )}
+
+          {cat === 'queue' && (
+            (player.queue || []).length === 0 ? <View style={styles.empty}><MaterialCommunityIcons name="playlist-play" size={46} color={colors.muted} /><Text style={styles.muted}>Queue is empty.</Text></View> : (
+              <View style={styles.listCard}>
+                {(player.queue || []).map((m, i) => (
+                  <Focusable key={`${m._id}-${i}`} style={styles.rowItem} onPress={() => { player.loadIndex ? player.loadIndex(i, true) : player.playItem(m, player.queue); navigation.navigate('Player'); }}>
+                    <Text style={styles.rowNum}>{i + 1}</Text>
+                    <Text style={styles.rowLabel}>{m.title}</Text>
+                    {i === player.index && <Ionicons name="volume-high" size={16} color={colors.accent} />}
+                  </Focusable>
+                ))}
+              </View>
+            )
+          )}
+
+          {cat === 'playlists' && <View style={styles.empty}><MaterialCommunityIcons name="playlist-play" size={46} color={colors.muted} /><Text style={styles.muted}>Playlists are not ready yet.</Text></View>}
+          {cat === 'streams' && <View style={styles.empty}><MaterialCommunityIcons name="radio" size={46} color={colors.muted} /><Text style={styles.muted}>No streams yet.</Text></View>}
+        </ScrollView>
+
+        {selectionMode && (
+          <View style={[styles.selBar, { bottom: insets.bottom + 12 }]}>
+            <Text style={styles.selBarText}>{selectedIds.length} selected</Text>
+            <Focusable style={[styles.selBarBtn, !selectedIds.length && styles.selBarBtnOff]} onPress={deleteSelected} disabled={deleting || !selectedIds.length}>
+              {deleting ? <ActivityIndicator size="small" color="#fff" /> : (<><Ionicons name="trash-outline" size={17} color="#fff" /><Text style={styles.selBarBtnText}>Delete selected</Text></>)}
+            </Focusable>
+          </View>
+        )}
+      </View>
+    );
+  }
+
+  // ---------- menu ----------
+  const menuCounts = counts;
+  return (
+    <View style={styles.container}>
+      <ScrollView contentContainerStyle={{ paddingBottom: selectionMode ? 96 : 28, paddingHorizontal: 16 }} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.accent} colors={[colors.accent]} />}>
+        <View style={styles.menuHeader}>
+          <Text style={styles.title}>Library</Text>
+          {isAdmin && (
+            <Focusable style={[styles.selectChip, selectionMode && styles.selectChipActive]} onPress={toggleSelectMode}>
+              <Ionicons name={selectionMode ? 'close-outline' : 'checkbox-outline'} size={16} color={selectionMode ? '#fff' : colors.textDim} />
+              <Text style={[styles.selectChipText, selectionMode && styles.selectChipTextActive]}>{selectionMode ? 'Cancel' : 'Select'}</Text>
+            </Focusable>
+          )}
+        </View>
+        {selectionMode && (
+          <View style={styles.countRow}>
+            <Text style={styles.count}>{selectedIds.length} of {items.length} selected</Text>
+            <Focusable style={styles.smallBtn} onPress={toggleSelectAll} hitSlop={6}><Text style={styles.smallBtnText}>{allSelected ? 'Unselect all' : 'Select all'}</Text></Focusable>
+          </View>
+        )}
+        <View style={styles.menuList}>
+          {CATEGORIES.map((c) => {
+            const count = menuCounts[c.key];
+            const queueLabel = c.key === 'queue' ? ((player.queue || []).length === 0 ? 'empty' : String((player.queue || []).length)) : null;
+            return (
+              <Focusable key={c.key} style={styles.menuItem} onPress={() => go(c.key)}>
+                <View style={[styles.iconBubble, { backgroundColor: c.color }]}>
+                  <Ionicons name={c.icon} size={20} color="#fff" />
+                </View>
+                <Text style={styles.menuLabel}>{c.label}</Text>
+                <Text style={styles.menuCount}>{c.key === 'queue' ? queueLabel : (typeof count === 'number' ? count : '')}</Text>
+                <Ionicons name="chevron-forward" size={18} color={colors.muted} />
+              </Focusable>
+            );
+          })}
+        </View>
+      </ScrollView>
+
+      {selectionMode && (
+        <View style={[styles.selBar, { bottom: insets.bottom + 12 }]}>
+          <Text style={styles.selBarText}>{selectedIds.length} selected</Text>
+          <Focusable style={[styles.selBarBtn, !selectedIds.length && styles.selBarBtnOff]} onPress={deleteSelected} disabled={deleting || !selectedIds.length}>
+            {deleting ? <ActivityIndicator size="small" color="#fff" /> : (<><Ionicons name="trash-outline" size={17} color="#fff" /><Text style={styles.selBarBtnText}>Delete selected</Text></>)}
+          </Focusable>
         </View>
       )}
-    </ScrollView>
+    </View>
+  );
+}
+
+function RowItem({ icon, label, count, onPress }) {
+  return (
+    <Focusable style={styles.rowItem} onPress={onPress}>
+      <Ionicons name={icon} size={18} color={colors.accent} />
+      <Text style={styles.rowLabel}>{label}</Text>
+      <Text style={styles.rowCount}>{count}</Text>
+      <Ionicons name="chevron-forward" size={16} color={colors.muted} />
+    </Focusable>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg },
-  section: { marginTop: 20, paddingHorizontal: 16 },
-  sectionTitle: { color: colors.text, fontSize: 18, fontWeight: '800', marginBottom: 12 },
-  center: { alignItems: 'center', justifyContent: 'center', padding: 48, gap: 10, flex: 1 },
-  muted: { color: colors.muted },
-  err: { color: colors.danger, textAlign: 'center' }
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg },
+  empty: { alignItems: 'center', justifyContent: 'center', paddingVertical: 48, gap: 10, paddingHorizontal: 24 },
+  muted: { color: colors.muted, fontSize: 14, textAlign: 'center' },
+  err: { color: colors.danger, textAlign: 'center' },
+  header: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 8 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  backBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+  title: { color: colors.text, fontSize: 22, fontWeight: '800' },
+  sub: { color: colors.muted, fontSize: 13, marginTop: 2 },
+  actionRow: { flexDirection: 'row', gap: 8, marginTop: 10 },
+  actionBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 8, borderRadius: radius.pill, backgroundColor: colors.accent },
+  actionText: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  clearBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 8 },
+  clearText: { color: colors.textDim, fontSize: 12 },
+  gridWrap: { paddingTop: 8 },
+  listCard: { marginHorizontal: 16, marginTop: 8, backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, padding: 4 },
+  rowItem: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 8, borderBottomWidth: 1, borderBottomColor: colors.border },
+  rowLabel: { flex: 1, color: colors.text, fontSize: 14, fontWeight: '600' },
+  rowCount: { color: colors.muted, fontSize: 13 },
+  rowNum: { color: colors.muted, fontSize: 13, width: 24, textAlign: 'right' },
+  groupTitle: { color: colors.text, fontSize: 14, fontWeight: '700', padding: 8 },
+  menuHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 16, marginBottom: 8 },
+  selectChip: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 13, paddingVertical: 8, borderRadius: radius.pill, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  selectChipActive: { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+  selectChipText: { color: colors.textDim, fontSize: 13, fontWeight: '600' },
+  selectChipTextActive: { color: colors.accent },
+  countRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
+  count: { color: colors.muted, fontSize: 13, fontWeight: '600' },
+  smallBtn: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.pill, backgroundColor: colors.accentSoft, borderWidth: 1, borderColor: colors.accent },
+  smallBtnText: { color: colors.accent, fontSize: 12, fontWeight: '700' },
+  menuList: { gap: 2 },
+  menuItem: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 4, borderBottomWidth: 1, borderBottomColor: colors.border },
+  iconBubble: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  menuLabel: { flex: 1, color: colors.text, fontSize: 16, fontWeight: '600' },
+  menuCount: { color: colors.muted, fontSize: 13 },
+  selBar: { position: 'absolute', bottom: 12, alignSelf: 'center', width: '90%', maxWidth: 560, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, backgroundColor: colors.surface2, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.borderLight, paddingHorizontal: 16, paddingVertical: 10, shadowColor: '#000', shadowOpacity: 0.4, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 10 },
+  selBarText: { color: colors.text, fontSize: 14, fontWeight: '700' },
+  selBarBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.danger, borderRadius: radius.md, paddingHorizontal: 16, paddingVertical: 10 },
+  selBarBtnOff: { opacity: 0.45 },
+  selBarBtnText: { color: '#fff', fontSize: 14, fontWeight: '700' }
 });

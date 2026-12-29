@@ -1,31 +1,49 @@
-import React from 'react';
+import React, { useCallback, useState } from 'react';
 import { Pressable, StyleSheet } from 'react-native';
 import { colors } from '../theme';
 
 // Drop-in replacement for TouchableOpacity that shows a clear focus ring
 // when the user moves with a TV remote or keyboard.
+// Pressable on native does not report "focused" in its style state, so we
+// track focus here with onFocus/onBlur.
 // Extra props: focusStyle (merged when focused) and hasTVPreferredFocus.
 export default function Focusable({
   children,
   style,
   focusStyle,
   onPress,
+  onFocus,
+  onBlur,
   disabled,
   activeOpacity, // accepted for compatibility with TouchableOpacity, not used
   hasTVPreferredFocus,
   ...rest
 }) {
+  const [focused, setFocused] = useState(false);
+
+  const handleFocus = useCallback((e) => {
+    setFocused(true);
+    if (onFocus) onFocus(e);
+  }, [onFocus]);
+
+  const handleBlur = useCallback((e) => {
+    setFocused(false);
+    if (onBlur) onBlur(e);
+  }, [onBlur]);
+
   return (
     <Pressable
       {...rest}
       disabled={disabled}
       onPress={onPress}
+      onFocus={handleFocus}
+      onBlur={handleBlur}
       focusable={!disabled}
       hasTVPreferredFocus={hasTVPreferredFocus}
       style={(state) => [
         typeof style === 'function' ? style(state) : style,
         state.pressed && styles.pressed,
-        state.focused && [styles.focus, focusStyle]
+        focused && [styles.focus, focusStyle]
       ]}
     >
       {children}
@@ -35,13 +53,17 @@ export default function Focusable({
 
 const styles = StyleSheet.create({
   pressed: { opacity: 0.82 },
+  // A white ring plus accent glow is visible on every background,
+  // including the accent-colored play button.
   focus: {
-    borderWidth: 2,
-    borderColor: colors.accent,
+    outlineWidth: 3,
+    outlineStyle: 'solid',
+    outlineColor: '#FFFFFF',
+    outlineOffset: 2,
     shadowColor: colors.accent,
-    shadowOpacity: 0.9,
-    shadowRadius: 12,
+    shadowOpacity: 0.95,
+    shadowRadius: 14,
     shadowOffset: { width: 0, height: 0 },
-    elevation: 10
+    elevation: 12
   }
 });

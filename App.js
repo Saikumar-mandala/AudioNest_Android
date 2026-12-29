@@ -18,6 +18,7 @@ import EditMediaScreen from './src/screens/EditMediaScreen';
 import FoldersScreen from './src/screens/FoldersScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import MiniPlayer from './src/components/MiniPlayer';
+import BottomTabBar from './src/components/BottomTabBar';
 import ErrorBoundary from './src/components/ErrorBoundary';
 import { navigationRef } from './src/navigationRef';
 import { colors } from './src/theme';
@@ -50,6 +51,7 @@ function Root() {
           </Stack.Navigator>
         </View>
         <MiniPlayer />
+        <BottomTabBar />
       </NavigationContainer>
     </View>
   );

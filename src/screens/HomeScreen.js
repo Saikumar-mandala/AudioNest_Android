@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import {
-  View, Text, FlatList, TextInput, StyleSheet, ActivityIndicator, ScrollView, RefreshControl
+  View, Text, FlatList, TextInput, StyleSheet, ActivityIndicator, ScrollView, RefreshControl, Alert
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -55,6 +55,10 @@ export default function HomeScreen({ navigation }) {
   const [composer, setComposer] = useState('');
   const [sort, setSort] = useState('newest');
   const [showFilters, setShowFilters] = useState(false);
+  // Admin bulk delete: select many cards, then delete them in one request.
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [deleting, setDeleting] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -75,7 +79,9 @@ export default function HomeScreen({ navigation }) {
         apiFetch('/api/media', { params }),
         apiFetch('/api/folders').catch(() => [])
       ]);
-      setItems(Array.isArray(media) ? media : media?.items || []);
+      const list = Array.isArray(media) ? media : media?.items || [];
+      setItems(list);
+      setSelectedIds((prev) => prev.filter((id) => list.some((m) => m._id === id)));
       setFolders(Array.isArray(fl) ? fl : []);
     } catch (e) {
       setError(e.message);
@@ -116,6 +122,51 @@ export default function HomeScreen({ navigation }) {
   const clearFilters = () => {
     setQ(''); setKind(''); setFolder(''); setAlbum(''); setSinger('');
     setTag(''); setYear(''); setComposer(''); setSort('newest');
+  };
+
+  const toggleSelectMode = () => {
+    setSelectionMode((v) => !v);
+    setSelectedIds([]);
+  };
+
+  const toggleSelected = (id) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const allSelected = items.length > 0 && selectedIds.length === items.length;
+  const toggleSelectAll = () => {
+    setSelectedIds(allSelected ? [] : items.map((m) => m._id));
+  };
+
+  const deleteSelected = () => {
+    if (!selectedIds.length || deleting) return;
+    Alert.alert(
+      'Delete selected items?',
+      `This deletes ${selectedIds.length} item(s) from the library and from Google Drive. This cannot be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            setDeleting(true);
+            try {
+              const res = await apiFetch('/api/media/bulk', { method: 'DELETE', body: { ids: selectedIds } });
+              const deleted = res?.deleted ?? res?.deletedIds?.length ?? 0;
+              const failed = res?.failed?.length || 0;
+              setSelectedIds([]);
+              setSelectionMode(false);
+              if (failed) Alert.alert('Some items were not deleted', `${deleted} deleted. ${failed} failed.`);
+              await load();
+            } catch (e) {
+              Alert.alert('Delete failed', e.message || 'Could not delete the selected items.');
+            } finally {
+              setDeleting(false);
+            }
+          }
+        }
+      ]
+    );
   };
 
   if (!ready) {
@@ -177,6 +228,7 @@ export default function HomeScreen({ navigation }) {
         {hasFilters ? chip('clear', 'Clear', 'close-outline', false, clearFilters) : null}
         {isAdmin ? chip('upload', 'Upload', 'cloud-upload-outline', false, () => navigation.navigate('Upload')) : null}
         {isAdmin ? chip('folders', 'Folders', 'folder-open-outline', false, () => navigation.navigate('Folders')) : null}
+        {isAdmin ? chip('select', selectionMode ? 'Cancel select' : 'Select', selectionMode ? 'close-outline' : 'checkbox-outline', selectionMode, toggleSelectMode, styles.chipSoftActive) : null}
         {!user ? chip('signin', 'Sign in', 'log-in-outline', false, () => navigation.navigate('Login')) : null}
         {!user ? chip('signup', 'Sign up', 'person-add-outline', false, () => navigation.navigate('Register')) : null}
       </ScrollView>
@@ -195,7 +247,17 @@ export default function HomeScreen({ navigation }) {
       ) : null}
 
       <View style={styles.countRow}>
-        <Text style={styles.count}>{items.length} {items.length === 1 ? 'item' : 'items'}</Text>
+        <Text style={styles.count}>
+          {selectionMode ? `${selectedIds.length} of ${items.length} selected` : `${items.length} ${items.length === 1 ? 'item' : 'items'}`}
+        </Text>
+        {selectionMode && items.length > 0 ? (
+          <Focusable style={styles.smallBtn} onPress={toggleSelectAll} hitSlop={6}>
+            <Text style={styles.smallBtnText}>{allSelected ? 'Unselect all' : 'Select all'}</Text>
+          </Focusable>
+        ) : null}
+        {selectionMode ? (
+          <Text style={styles.selHint}>Tap a card to select it.</Text>
+        ) : null}
         {loading && items.length > 0 ? <ActivityIndicator size="small" color={colors.accent} /> : null}
       </View>
     </View>
@@ -211,14 +273,16 @@ export default function HomeScreen({ navigation }) {
           <MediaCard
             item={item}
             width={cardWidth}
-            onPress={() => play(item)}
-            onEdit={isAdmin ? () => navigation.navigate('EditMedia', { id: item._id, item }) : undefined}
+            selectable={selectionMode}
+            selected={selectedIds.includes(item._id)}
+            onPress={() => (selectionMode ? toggleSelected(item._id) : play(item))}
+            onEdit={isAdmin && !selectionMode ? () => navigation.navigate('EditMedia', { id: item._id, item }) : undefined}
           />
         )}
         numColumns={columns}
         columnWrapperStyle={[styles.column, { gap }]}
         ListHeaderComponent={header}
-        contentContainerStyle={[styles.listContent, { paddingTop: insets.top + 12, paddingBottom: 28, maxWidth: contentWidth, alignSelf: 'center', width: '100%' }]}
+        contentContainerStyle={[styles.listContent, { paddingTop: insets.top + 12, paddingBottom: selectionMode ? 96 : 28, maxWidth: contentWidth, alignSelf: 'center', width: '100%' }]}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl refreshing={loading && items.length > 0} onRefresh={load} tintColor={colors.accent} colors={[colors.accent]} />
@@ -242,6 +306,28 @@ export default function HomeScreen({ navigation }) {
           )
         }
       />
+
+      {/* Bulk delete action bar */}
+      {selectionMode ? (
+        <View style={styles.selBar}>
+          <Text style={styles.selBarText}>{selectedIds.length} selected</Text>
+          <Focusable
+            style={[styles.selBarBtn, !selectedIds.length && styles.selBarBtnOff]}
+            onPress={deleteSelected}
+            disabled={deleting || !selectedIds.length}
+            focusStyle={styles.selBarBtnFocus}
+          >
+            {deleting ? (
+              <ActivityIndicator size="small" color="#fff" />
+            ) : (
+              <>
+                <Ionicons name="trash-outline" size={17} color="#fff" />
+                <Text style={styles.selBarBtnText}>Delete selected</Text>
+              </>
+            )}
+          </Focusable>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -288,8 +374,30 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: colors.border
   },
   filterTitle: { color: colors.text, fontSize: 14, fontWeight: '700', marginBottom: 2 },
-  countRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 16 },
+  countRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 16 },
   count: { color: colors.muted, fontSize: 13, fontWeight: '600' },
+  selHint: { color: colors.muted, fontSize: 12 },
+  smallBtn: {
+    paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.pill,
+    backgroundColor: colors.accentSoft, borderWidth: 1, borderColor: colors.accent
+  },
+  smallBtnText: { color: colors.accent, fontSize: 12, fontWeight: '700' },
+  selBar: {
+    position: 'absolute', bottom: 12, alignSelf: 'center', width: '90%', maxWidth: 560,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+    backgroundColor: colors.surface2, borderRadius: radius.lg,
+    borderWidth: 1, borderColor: colors.borderLight,
+    paddingHorizontal: 16, paddingVertical: 10,
+    shadowColor: '#000', shadowOpacity: 0.4, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 10
+  },
+  selBarText: { color: colors.text, fontSize: 14, fontWeight: '700' },
+  selBarBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    backgroundColor: colors.danger, borderRadius: radius.md, paddingHorizontal: 16, paddingVertical: 10
+  },
+  selBarBtnOff: { opacity: 0.45 },
+  selBarBtnFocus: { outlineColor: '#FFFFFF' },
+  selBarBtnText: { color: '#fff', fontSize: 14, fontWeight: '700' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg },
   empty: { alignItems: 'center', justifyContent: 'center', paddingVertical: 48, gap: 10, paddingHorizontal: 24 },
   muted: { color: colors.muted, fontSize: 14, textAlign: 'center' },

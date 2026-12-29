@@ -27,6 +27,8 @@ export function PlayerProvider({ children }) {
         const cur = player.currentTime || 0;
         const dur = player.duration || 0;
         const playing = !!player.playing;
+        let buf = 0;
+        try { buf = player.bufferedPosition || 0; } catch {};
         const buffering = !!player.isBuffering;
         let finished = false;
         if (dur > 0 && cur >= dur - 0.25 && !playing && finishedRef.current === false) {
@@ -35,6 +37,7 @@ export function PlayerProvider({ children }) {
         }
         if (cur < dur - 0.5) finishedRef.current = false;
         setStatus({ playing, currentTime: cur, duration: dur, isBuffering: buffering, didJustFinish: finished });
+        setBuffered(buf);
       } catch {}
     }, 250);
     return () => clearInterval(id);
@@ -52,13 +55,17 @@ export function PlayerProvider({ children }) {
   const [captionsOn, setCaptionsOn] = useState(false);
   const [crossfade, setCrossfade] = useState(0);
   const [normalize, setNormalize] = useState(false);
+  const [gapless, setGapless] = useState(false);
+  const [errorMsg, setErrorMsg] = useState(null);
+  const [buffered, setBuffered] = useState(0);
   // Real-time equalizer: five bands (60, 230, 910, 3600, 14000 Hz) in dB.
   const [eqOn, setEqOnState] = useState(false);
   const [eqBands, setEqBandsState] = useState([0, 0, 0, 0, 0]);
   const [eqPreset, setEqPresetState] = useState('Flat');
 
   const S = useRef({});
-  S.current = { queue, index, current, repeat, shuffle, volume, muted, rate, crossfade, normalize };
+  S.current = { queue, index, current, repeat, shuffle, volume, muted, rate, crossfade, normalize, gapless };
+  const autoplayRef = useRef(true);
 
   // Load settings
   useEffect(() => {
@@ -74,6 +81,7 @@ export function PlayerProvider({ children }) {
         if (typeof s.captionsOn === 'boolean') setCaptionsOn(s.captionsOn);
         if (typeof s.crossfade === 'number') setCrossfade(s.crossfade);
         if (typeof s.normalize === 'boolean') setNormalize(s.normalize);
+        if (typeof s.gapless === 'boolean') setGapless(s.gapless);
         if (typeof s.eqOn === 'boolean') setEqOnState(s.eqOn);
         if (Array.isArray(s.eqBands) && s.eqBands.length === 5) setEqBandsState(s.eqBands.map((v) => clampDb(v)));
         if (typeof s.eqPreset === 'string') setEqPresetState(s.eqPreset);
@@ -83,8 +91,8 @@ export function PlayerProvider({ children }) {
 
   // Persist settings
   useEffect(() => {
-    AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify({ volume, muted, rate, shuffle, repeat, captionsOn, crossfade, normalize, eqOn, eqBands, eqPreset })).catch(() => {});
-  }, [volume, muted, rate, shuffle, repeat, captionsOn, crossfade, normalize, eqOn, eqBands, eqPreset]);
+    AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify({ volume, muted, rate, shuffle, repeat, captionsOn, crossfade, normalize, gapless, eqOn, eqBands, eqPreset })).catch(() => {});
+  }, [volume, muted, rate, shuffle, repeat, captionsOn, crossfade, normalize, gapless, eqOn, eqBands, eqPreset]);
 
   // Apply the equalizer to the player. The native Android module changes the
   // sound while it plays, so the audio updates as soon as a band or preset moves.
@@ -139,6 +147,7 @@ export function PlayerProvider({ children }) {
     }
     (async () => {
       try {
+        setErrorMsg(null);
         player.replace(STREAM_URL(current._id));
         try {
           player.metadata = {
@@ -153,11 +162,13 @@ export function PlayerProvider({ children }) {
         setTimeout(() => {
           try {
             if (saved > 5) player.currentTime = saved;
-            player.play();
+            if (autoplayRef.current) player.play();
+            autoplayRef.current = true;
           } catch {}
         }, 300);
       } catch (e) {
         console.warn('player load failed', e);
+        setErrorMsg('Cannot play this media right now.');
       }
     })();
     // count play
@@ -266,6 +277,37 @@ export function PlayerProvider({ children }) {
     if (!current) return;
     if (player.playing) player.pause();
     else player.play();
+  };
+
+  const pause = () => { try { player.pause(); } catch {} };
+
+  const loadIndex = (n, autoplay = true) => {
+    const q = S.current.queue;
+    const m = q[n];
+    if (!m) return;
+    autoplayRef.current = autoplay;
+    setIndex(n);
+    setCurrent(m);
+    if (autoplay) {
+      // playback triggered by the current?._id effect
+    }
+  };
+
+  const toggleGapless = () => setGapless((g) => !g);
+
+  const preloadNext = () => {
+    // Android (expo-video) has no separate preload player wired up here; keep for API parity.
+    return;
+  };
+
+  const requestFullscreen = () => {
+    // Fullscreen is handled by the VideoView in PlayerScreen; kept for API parity.
+    return;
+  };
+
+  const togglePip = () => {
+    // Picture-in-picture needs native config; kept for API parity.
+    return;
   };
 
   const seekTo = (t) => {
@@ -393,13 +435,15 @@ export function PlayerProvider({ children }) {
     currentTime: status?.currentTime ?? 0,
     duration: status?.duration ?? 0,
     buffering: status?.isBuffering ?? false,
-    volume, muted, rate, shuffle, repeat, captionsOn, crossfade, normalize,
+    volume, muted, rate, shuffle, repeat, captionsOn, crossfade, normalize, gapless,
     eqOn, eqBands, eqPreset,
+    buffered, errorMsg,
     playItem, playAll, playNext, addToQueue, removeFromQueue,
+    loadIndex, pause, preloadNext, requestFullscreen, togglePip, toggleGapless,
     next, prev, togglePlay, seekTo, skip,
     changeVolume, toggleMute, setRate, cycleRepeat, toggleShuffle,
     setCaptionsOn, setCrossfade, setNormalize, setEqOn, setEqBand, setEqPreset, stop, savePosNow
-  }), [player, queue, index, current, status, volume, muted, rate, shuffle, repeat, captionsOn, crossfade, normalize, eqOn, eqBands, eqPreset]);
+  }), [player, queue, index, current, status, volume, muted, rate, shuffle, repeat, captionsOn, crossfade, normalize, gapless, eqOn, eqBands, eqPreset, buffered, errorMsg]);
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;
 }

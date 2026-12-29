@@ -5,14 +5,17 @@ import Focusable from './Focusable';
 import { POSTER_URL } from '../config';
 import { colors, radius } from '../theme';
 
-export default function MediaCard({ item, onPress, onEdit, width }) {
+export default function MediaCard({ item, onPress, onEdit, width, selectable = false, selected = false }) {
   const poster = POSTER_URL(item);
   const icon = item.kind === 'video' ? 'movie-open-outline' : item.kind === 'image' ? 'image-outline' : 'music-note';
   return (
     <Focusable
-      style={[styles.card, width ? { width } : null]}
+      style={[styles.card, width ? { width } : null, selected && styles.cardSelected]}
       focusStyle={styles.cardFocus}
       onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={selectable ? { selected } : undefined}
+      accessibilityLabel={selectable ? `${selected ? 'Unselect' : 'Select'} ${item.title || ''}` : undefined}
     >
       <View style={styles.posterWrap}>
         {poster ? (
@@ -25,7 +28,12 @@ export default function MediaCard({ item, onPress, onEdit, width }) {
         <View style={styles.badge}>
           <Ionicons name={item.kind === 'video' ? 'videocam' : item.kind === 'image' ? 'image' : 'musical-notes'} size={12} color="#fff" />
         </View>
-        {onEdit && (
+        {selectable && (
+          <View style={[styles.selectMark, selected && styles.selectMarkOn]}>
+            {selected ? <Ionicons name="checkmark" size={15} color="#fff" /> : null}
+          </View>
+        )}
+        {onEdit && !selectable && (
           <Focusable style={styles.editBtn} onPress={onEdit} hitSlop={8}>
             <MaterialCommunityIcons name="pencil-outline" size={13} color="#fff" />
           </Focusable>
@@ -41,7 +49,16 @@ export default function MediaCard({ item, onPress, onEdit, width }) {
 
 const styles = StyleSheet.create({
   card: { width: '48%', marginBottom: 18, borderRadius: radius.md },
+  cardSelected: { borderWidth: 2, borderColor: colors.accent, backgroundColor: colors.accentSoft },
   cardFocus: { borderColor: colors.accent, transform: [{ scale: 1.04 }], zIndex: 5 },
+  selectMark: {
+    position: 'absolute', top: 8, right: 8,
+    width: 26, height: 26, borderRadius: 13,
+    borderWidth: 2, borderColor: 'rgba(255,255,255,0.7)',
+    backgroundColor: 'rgba(11,12,16,0.72)',
+    alignItems: 'center', justifyContent: 'center'
+  },
+  selectMarkOn: { backgroundColor: colors.accent, borderColor: colors.accent },
   posterWrap: { position: 'relative' },
   poster: { width: '100%', aspectRatio: 1, borderRadius: radius.md, backgroundColor: colors.surface2 },
   fallback: { alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border },

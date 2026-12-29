@@ -18,10 +18,12 @@ export default function MiniPlayer() {
   } catch {}
   if (!p.current || routeName === 'Player') return null;
   const c = p.current;
+  // The bottom tab bar shows on main sections and handles the bottom inset.
+  const hasTabBar = ['Home', 'Library', 'Settings'].includes(routeName);
   const poster = POSTER_URL(c);
   const ratio = p.duration > 0 ? Math.min(1, Math.max(0, p.currentTime / p.duration)) : 0;
   return (
-    <View style={[styles.wrap, { marginBottom: Math.max(insets.bottom, 8) }]}>
+    <View style={[styles.wrap, { marginBottom: hasTabBar ? 6 : Math.max(insets.bottom, 8) }]}>
       <View style={styles.bar}>
         <View style={[styles.progress, { width: `${ratio * 100}%` }]} />
         <Focusable style={styles.main} onPress={() => navigationRef.current?.navigate('Player')}>
