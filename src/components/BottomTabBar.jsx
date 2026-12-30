@@ -19,10 +19,7 @@ const TABS = [
 // highlighted so the user always knows where they are in the app.
 export default function BottomTabBar() {
   const insets = useSafeAreaInsets();
-  let routeName = null;
-  try {
-    routeName = useNavigationState((s) => s?.routes?.[s.index]?.name) || null;
-  } catch {}
+  const routeName = useNavigationState((s) => s?.routes?.[s.index]?.name) || null;
   // Hidden on the full-screen player, sign-in screens and edit screen.
   if (!TAB_ROUTES.includes(routeName)) return null;
 

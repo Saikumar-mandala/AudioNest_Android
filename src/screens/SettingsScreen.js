@@ -30,7 +30,7 @@ export default function SettingsScreen({ navigation }) {
   );
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={[styles.content, { paddingTop: Math.max(insets.top, 8) }]} showsVerticalScrollIndicator={false}>
+    <ScrollView style={styles.container} contentContainerStyle={[styles.content, { paddingTop: 12 }]} showsVerticalScrollIndicator={false}>
       <Text style={styles.h1}>Playback settings</Text>
       <Text style={styles.sub}>Tune how your music plays on this device.</Text>
 
@@ -41,6 +41,18 @@ export default function SettingsScreen({ navigation }) {
             <Chip key={v} label={v === 0 ? 'Off' : `${v}s`} active={p.crossfade === v} onPress={() => p.setCrossfade(v)} />
           ))}
         </View>
+      </View>
+
+      <Text style={styles.section}>Sleep timer</Text>
+      <View style={styles.card}>
+        <View style={styles.chips}>
+          {[0, 15, 30, 60, 90].map((m) => (
+            <Chip key={m} label={m === 0 ? 'Off' : `${m} min`} active={m === 0 ? !p.sleepEnd : false} onPress={() => p.setSleepTimer(m)} />
+          ))}
+        </View>
+        <Text style={styles.note}>
+          {p.sleepEnd ? `Playback will pause at ${new Date(p.sleepEnd).toLocaleTimeString()}.` : 'Pause playback automatically after a set time.'}
+        </Text>
       </View>
 
       <Text style={styles.section}>Playback</Text>

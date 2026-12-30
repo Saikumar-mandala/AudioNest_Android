@@ -5,7 +5,7 @@ import Focusable from './Focusable';
 import { POSTER_URL } from '../config';
 import { colors, radius } from '../theme';
 
-export default function MediaCard({ item, onPress, onEdit, width, selectable = false, selected = false }) {
+export default function MediaCard({ item, onPress, onEdit, onMore, width, selectable = false, selected = false, hasPreferredFocus = false }) {
   const poster = POSTER_URL(item);
   const icon = item.kind === 'video' ? 'movie-open-outline' : item.kind === 'image' ? 'image-outline' : 'music-note';
   return (
@@ -13,6 +13,8 @@ export default function MediaCard({ item, onPress, onEdit, width, selectable = f
       style={[styles.card, width ? { width } : null, selected && styles.cardSelected]}
       focusStyle={styles.cardFocus}
       onPress={onPress}
+      onLongPress={onMore}
+      hasTVPreferredFocus={hasPreferredFocus}
       accessibilityRole="button"
       accessibilityState={selectable ? { selected } : undefined}
       accessibilityLabel={selectable ? `${selected ? 'Unselect' : 'Select'} ${item.title || ''}` : undefined}

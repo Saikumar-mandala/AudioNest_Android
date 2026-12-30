@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState, useEffect } from 'react';
-import { View, Text, FlatList, StyleSheet, ActivityIndicator, ScrollView, RefreshControl, Alert, TouchableOpacity } from 'react-native';
+import { View, Text, TextInput, FlatList, StyleSheet, ActivityIndicator, ScrollView, RefreshControl, Alert, Linking } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -50,7 +50,7 @@ export default function LibraryScreen({ navigation, route }) {
   const { isAdmin } = useAuth();
   const player = usePlayer();
   const insets = useSafeAreaInsets();
-  const { isWide, columns, contentWidth } = useLayout();
+  const { isWide, columns, contentWidth, isTV } = useLayout();
   const cardW = isWide ? 180 : 138;
   const gap = 14;
   const gridCardW = (contentWidth - 32 - (columns - 1) * gap) / columns;
@@ -72,6 +72,12 @@ export default function LibraryScreen({ navigation, route }) {
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
   const [deleting, setDeleting] = useState(false);
+
+  const [playlists, setPlaylists] = useState([]);
+  const [playlistName, setPlaylistName] = useState('');
+  const [streams, setStreams] = useState([]);
+  const [streamName, setStreamName] = useState('');
+  const [streamUrl, setStreamUrl] = useState('');
 
   const load = async () => {
     setLoading(true);
@@ -96,7 +102,41 @@ export default function LibraryScreen({ navigation, route }) {
       const saved = raw ? JSON.parse(raw) : [];
       setBookmarkIds(Array.isArray(saved) ? saved : []);
     } catch { setBookmarkIds([]); }
+    try {
+      const pl = JSON.parse(await AsyncStorage.getItem('an:playlists') || '[]');
+      setPlaylists(Array.isArray(pl) ? pl : []);
+    } catch {}
+    try {
+      const st = JSON.parse(await AsyncStorage.getItem('an:streams') || '[]');
+      setStreams(Array.isArray(st) ? st : []);
+    } catch {}
   };
+
+  const savePlaylists = async (next) => {
+    setPlaylists(next);
+    try { await AsyncStorage.setItem('an:playlists', JSON.stringify(next)); } catch {}
+  };
+  const createPlaylist = async () => {
+    const name = playlistName.trim();
+    if (!name || !player.queue.length) return;
+    await savePlaylists([...playlists, { id: String(Date.now()), name, items: player.queue }]);
+    setPlaylistName('');
+  };
+  const deletePlaylist = async (id) => savePlaylists(playlists.filter((p) => p.id !== id));
+
+  const saveStreams = async (next) => {
+    setStreams(next);
+    try { await AsyncStorage.setItem('an:streams', JSON.stringify(next)); } catch {}
+  };
+  const addStream = async () => {
+    const name = streamName.trim();
+    const url = streamUrl.trim();
+    if (!name || !url) return;
+    await saveStreams([...streams, { id: String(Date.now()), name, url }]);
+    setStreamName('');
+    setStreamUrl('');
+  };
+  const deleteStream = async (id) => saveStreams(streams.filter((s) => s.id !== id));
 
   useFocusEffect(useCallback(() => {
     load();
@@ -212,10 +252,17 @@ export default function LibraryScreen({ navigation, route }) {
   };
 
   const play = (m, list) => { player.playItem(m, list || [m]); navigation.navigate('Player'); };
+  const showQueueMenu = (m) => {
+    Alert.alert(m.title || 'Item', 'Queue actions', [
+      { text: 'Play next', onPress: () => player.playNext(m) },
+      { text: 'Add to queue', onPress: () => player.addToQueue(m) },
+      { text: 'Cancel', style: 'cancel' }
+    ]);
+  };
   const playAll = (list, opts) => { player.playAll(list, opts); navigation.navigate('Player'); };
 
-  if (loading) return <View style={styles.center}><ActivityIndicator color={colors.accent} /></View>;
-  if (error) return <View style={styles.center}><Text style={styles.err}>{error}</Text></View>;
+  if (loading && items.length === 0) return <View style={styles.center}><ActivityIndicator color={colors.accent} /></View>;
+  if (error && items.length === 0) return <View style={styles.center}><Text style={styles.err}>{error}</Text></View>;
 
   const counts = stats;
 
@@ -241,7 +288,7 @@ export default function LibraryScreen({ navigation, route }) {
 
     return (
       <View style={styles.container}>
-        <ScrollView contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: selectionMode ? 96 : 28 }} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.accent} colors={[colors.accent]} />}>
+        <ScrollView contentContainerStyle={{ paddingTop: 12, paddingBottom: selectionMode ? 96 : 28 }} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.accent} colors={[colors.accent]} />}>
           <View style={styles.header}>
             <View style={styles.row}>
               <Focusable style={styles.backBtn} onPress={backToMenu} hitSlop={6}>
@@ -278,13 +325,15 @@ export default function LibraryScreen({ navigation, route }) {
                 scrollEnabled={false}
                 columnWrapperStyle={{ gap }}
                 contentContainerStyle={{ paddingHorizontal: 16, gap }}
-                renderItem={({ item }) => (
+                renderItem={({ item, index }) => (
                   <MediaCard
                     item={item}
+                    hasPreferredFocus={isTV && index === 0}
                     width={gridCardW}
                     selectable={selectionMode}
                     selected={selectedIds.includes(item._id)}
                     onPress={() => (selectionMode ? toggleSelected(item._id) : play(item, list))}
+                    onMore={!selectionMode ? () => showQueueMenu(item) : undefined}
                     onEdit={isAdmin && !selectionMode ? () => navigation.navigate('EditMedia', { id: item._id, item }) : undefined}
                   />
                 )}
@@ -352,12 +401,81 @@ export default function LibraryScreen({ navigation, route }) {
             )
           )}
 
-          {cat === 'playlists' && <View style={styles.empty}><MaterialCommunityIcons name="playlist-play" size={48} color={colors.muted} /><Text style={styles.muted}>Playlists are not ready yet.</Text></View>}
-          {cat === 'streams' && <View style={styles.empty}><MaterialCommunityIcons name="radio" size={48} color={colors.muted} /><Text style={styles.muted}>No streams yet.</Text></View>}
+          {cat === 'playlists' && (
+            <View style={styles.listCard}>
+              <View style={styles.rowPad}>
+                <TextInput
+                  style={styles.input}
+                  placeholder="New playlist name"
+                  placeholderTextColor={colors.muted}
+                  value={playlistName}
+                  onChangeText={setPlaylistName}
+                />
+                <Focusable style={styles.actionBtn} onPress={createPlaylist} disabled={!player.queue.length || !playlistName.trim()}>
+                  <Ionicons name="save-outline" size={16} color="#fff" /><Text style={styles.actionText}>Save queue ({player.queue.length})</Text>
+                </Focusable>
+              </View>
+              {playlists.length === 0 ? (
+                <Text style={styles.muted}>No playlists yet. Play some songs, then save the queue as a playlist.</Text>
+              ) : playlists.map((pl) => (
+                <View key={pl.id} style={styles.rowItem}>
+                  <MaterialCommunityIcons name="playlist-play" size={18} color={colors.accent} />
+                  <Text style={styles.rowLabel} numberOfLines={1}>{pl.name}</Text>
+                  <Text style={styles.rowCount}>{(pl.items || []).length}</Text>
+                  <Focusable style={styles.backBtn} onPress={() => (pl.items || []).length && playAll(pl.items)} hitSlop={6}>
+                    <Ionicons name="play" size={16} color={colors.accent} />
+                  </Focusable>
+                  <Focusable style={styles.backBtn} onPress={() => deletePlaylist(pl.id)} hitSlop={6}>
+                    <Ionicons name="trash-outline" size={16} color={colors.danger} />
+                  </Focusable>
+                </View>
+              ))}
+            </View>
+          )}
+          {cat === 'streams' && (
+            <View style={styles.listCard}>
+              <TextInput
+                style={styles.input}
+                placeholder="Stream name"
+                placeholderTextColor={colors.muted}
+                value={streamName}
+                onChangeText={setStreamName}
+              />
+              <TextInput
+                style={styles.input}
+                placeholder="Stream URL (https://...)"
+                placeholderTextColor={colors.muted}
+                autoCapitalize="none"
+                keyboardType="url"
+                value={streamUrl}
+                onChangeText={setStreamUrl}
+              />
+              <Focusable style={styles.actionBtn} onPress={addStream} disabled={!streamName.trim() || !streamUrl.trim()}>
+                <Ionicons name="add" size={16} color="#fff" /><Text style={styles.actionText}>Add stream</Text>
+              </Focusable>
+              {streams.length === 0 ? (
+                <Text style={styles.muted}>No streams yet. Add an internet radio link.</Text>
+              ) : streams.map((s) => (
+                <View key={s.id} style={styles.rowItem}>
+                  <MaterialCommunityIcons name="radio" size={18} color={colors.accent} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.rowLabel} numberOfLines={1}>{s.name}</Text>
+                    <Text style={[styles.rowCount, { marginTop: 0 }]} numberOfLines={1}>{s.url}</Text>
+                  </View>
+                  <Focusable style={styles.backBtn} onPress={() => Linking.openURL(s.url).catch(() => {})} hitSlop={6}>
+                    <Ionicons name="open-outline" size={16} color={colors.accent} />
+                  </Focusable>
+                  <Focusable style={styles.backBtn} onPress={() => deleteStream(s.id)} hitSlop={6}>
+                    <Ionicons name="trash-outline" size={16} color={colors.danger} />
+                  </Focusable>
+                </View>
+              ))}
+            </View>
+          )}
         </ScrollView>
 
         {selectionMode && (
-          <View style={[styles.selBar, { bottom: insets.bottom + 12 }]}>
+          <View style={[styles.selBar, { bottom: insets.bottom + 78 }]}>
             <Text style={styles.selBarText}>{selectedIds.length} selected</Text>
             <Focusable style={[styles.selBarBtn, !selectedIds.length && styles.selBarBtnOff]} onPress={deleteSelected} disabled={deleting || !selectedIds.length}>
               {deleting ? <ActivityIndicator size="small" color="#fff" /> : (<><Ionicons name="trash-outline" size={17} color="#fff" /><Text style={styles.selBarBtnText}>Delete selected</Text></>)}
@@ -372,7 +490,7 @@ export default function LibraryScreen({ navigation, route }) {
   const menuCounts = counts;
   return (
     <View style={styles.container}>
-      <ScrollView contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: selectionMode ? 96 : 28, paddingHorizontal: 16 }} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.accent} colors={[colors.accent]} />}>
+      <ScrollView contentContainerStyle={{ paddingTop: 12, paddingBottom: selectionMode ? 96 : 28, paddingHorizontal: 16 }} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.accent} colors={[colors.accent]} />}>
         <View style={styles.menuHeader}>
           <Text style={styles.title}>Library</Text>
           {isAdmin && (
@@ -389,11 +507,11 @@ export default function LibraryScreen({ navigation, route }) {
           </View>
         )}
         <View style={styles.menuList}>
-          {CATEGORIES.map((c) => {
+          {CATEGORIES.map((c, idx) => {
             const count = menuCounts[c.key];
             const queueLabel = c.key === 'queue' ? ((player.queue || []).length === 0 ? 'empty' : String((player.queue || []).length)) : null;
             return (
-              <Focusable key={c.key} style={styles.menuItem} onPress={() => go(c.key)}>
+              <Focusable key={c.key} style={styles.menuItem} onPress={() => go(c.key)} hasTVPreferredFocus={isTV && idx === 0}>
                 <View style={[styles.iconBubble, { backgroundColor: c.color }]}>
                   <Ionicons name={c.icon} size={20} color="#fff" />
                 </View>
@@ -407,7 +525,7 @@ export default function LibraryScreen({ navigation, route }) {
       </ScrollView>
 
       {selectionMode && (
-        <View style={[styles.selBar, { bottom: insets.bottom + 12 }]}>
+        <View style={[styles.selBar, { bottom: insets.bottom + 78 }]}>
           <Text style={styles.selBarText}>{selectedIds.length} selected</Text>
           <Focusable style={[styles.selBarBtn, !selectedIds.length && styles.selBarBtnOff]} onPress={deleteSelected} disabled={deleting || !selectedIds.length}>
             {deleting ? <ActivityIndicator size="small" color="#fff" /> : (<><Ionicons name="trash-outline" size={17} color="#fff" /><Text style={styles.selBarBtnText}>Delete selected</Text></>)}
@@ -437,6 +555,8 @@ const styles = StyleSheet.create({
   err: { color: colors.danger, textAlign: 'center' },
   header: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 8 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  rowPad: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 8, paddingVertical: 8 },
+  input: { flex: 1, backgroundColor: colors.surface2, color: colors.text, borderRadius: radius.md, paddingHorizontal: 12, paddingVertical: 10, marginVertical: 4, borderWidth: 1, borderColor: colors.borderLight, fontSize: 14 },
   backBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
   title: { color: colors.text, fontSize: 22, fontWeight: '800' },
   sub: { color: colors.muted, fontSize: 13, marginTop: 2 },

@@ -2,6 +2,7 @@ package expo.modules.audioeq
 
 import android.media.AudioManager
 import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -12,6 +13,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.lang.ref.WeakReference
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ln
 
 private const val TAG = "AudioEq"
@@ -31,16 +33,20 @@ private val UI_BANDS_LOG = DoubleArray(UI_BANDS.size) { ln(UI_BANDS[it]) }
 @androidx.annotation.OptIn(UnstableApi::class)
 class AudioEqModule : Module() {
   private val main = Handler(Looper.getMainLooper())
-  private val effects = mutableMapOf<Int, Equalizer>()
+  // Concurrent map: the player thread and the main thread can touch it.
+  private val effects = ConcurrentHashMap<Int, Equalizer>()
+  private val enhancers = ConcurrentHashMap<Int, LoudnessEnhancer>()
   private val watched = mutableListOf<WeakReference<ExoPlayer>>()
   private var gains: DoubleArray = DoubleArray(UI_BANDS.size)
   @Volatile private var enabled = false
+  @Volatile private var normalize = false
 
   // One listener is shared by every player we watch. Android calls it on the
   // player thread when the audio session is created or changes.
   private val playerListener = object : Player.Listener {
     override fun onAudioSessionIdChanged(audioSessionId: Int) {
-      if (enabled) attachSession(audioSessionId)
+      // Android calls this on the player thread. Run all effect work on the main thread.
+      main.post { if (enabled) attachSession(audioSessionId) }
     }
   }
 
@@ -78,21 +84,49 @@ class AudioEqModule : Module() {
   }
 
   private fun attachSession(sessionId: Int) {
-    if (!enabled || sessionId == 0 || sessionId == C.AUDIO_SESSION_ID_UNSET) return
-    if (effects.containsKey(sessionId)) {
-      applyTo(effects[sessionId]!!)
-      return
-    }
-    runCatching {
-      val eq = Equalizer(0, sessionId)
-      if (!eq.hasControl()) {
-        eq.release()
-        Log.w(TAG, "no control over session $sessionId")
-        return
+    if (!enabled && !normalize) return
+    if (sessionId == 0 || sessionId == C.AUDIO_SESSION_ID_UNSET) return
+    if (enabled) {
+      val existing = effects[sessionId]
+      if (existing != null) {
+        applyTo(existing)
+      } else {
+        runCatching {
+          val eq = Equalizer(0, sessionId)
+          if (!eq.hasControl()) {
+            eq.release()
+            Log.w(TAG, "no control over session $sessionId")
+          } else {
+            effects[sessionId] = eq
+            applyTo(eq)
+          }
+        }.onFailure { Log.w(TAG, "attach failed for session $sessionId", it) }
       }
-      effects[sessionId] = eq
-      applyTo(eq)
-    }.onFailure { Log.w(TAG, "attach failed for session $sessionId", it) }
+    }
+    if (normalize) {
+      val existingEnhancer = enhancers[sessionId]
+      if (existingEnhancer != null) {
+        applyEnhancer(existingEnhancer)
+      } else {
+        runCatching {
+          val le = LoudnessEnhancer(sessionId)
+          enhancers[sessionId] = le
+          applyEnhancer(le)
+        }.onFailure { Log.w(TAG, "normalize attach failed for session $sessionId", it) }
+      }
+    }
+  }
+
+  /** Volume normalization: boost quiet audio by a fixed gain when turned on. */
+  private fun applyEnhancer(le: LoudnessEnhancer) {
+    runCatching {
+      le.setTargetGain(if (normalize) 400 else 0)
+      le.enabled = normalize
+    }.onFailure { Log.w(TAG, "normalize apply failed", it) }
+  }
+
+  private fun applyAllEnhancers() {
+    enhancers.values.forEach { applyEnhancer(it) }
   }
 
   private fun watch(exo: ExoPlayer) {
@@ -102,9 +136,15 @@ class AudioEqModule : Module() {
       .onFailure { Log.w(TAG, "listener failed", it) }
   }
 
-  private fun releaseEffects() {
+  private fun releaseEq() {
     effects.values.forEach { runCatching { it.release() } }
     effects.clear()
+  }
+
+  private fun releaseEffects() {
+    releaseEq()
+    enhancers.values.forEach { runCatching { it.release() } }
+    enhancers.clear()
   }
 
   /**
@@ -126,7 +166,7 @@ class AudioEqModule : Module() {
           key.javaClass.getMethod("getPlayer").invoke(key) as? ExoPlayer
         }.getOrNull() ?: continue
         watch(exo)
-        if (enabled) {
+        if (enabled || normalize) {
           val sessionId = runCatching { exo.audioSessionId }.getOrDefault(C.AUDIO_SESSION_ID_UNSET)
           if (sessionId != C.AUDIO_SESSION_ID_UNSET) attachSession(sessionId)
         }
@@ -163,8 +203,12 @@ class AudioEqModule : Module() {
 
     OnDestroy {
       enabled = false
-      releaseEffects()
+      // Remove our listener from every player we watched, then release the effects.
+      watched.forEach { ref ->
+        ref.get()?.let { exo -> runCatching { exo.removeListener(playerListener) } }
+      }
       watched.clear()
+      releaseEffects()
     }
 
     /** What the device equalizer can do: band count, centre frequencies and dB range. */
@@ -179,7 +223,7 @@ class AudioEqModule : Module() {
         if (on) {
           scan()
         } else {
-          releaseEffects()
+          releaseEq()
         }
       }
     }
@@ -199,6 +243,19 @@ class AudioEqModule : Module() {
     Function("rescan") {
       main.post {
         if (enabled) scan()
+      }
+    }
+
+    /** Turns volume normalization on or off. Uses LoudnessEnhancer on the audio session. */
+    Function("setNormalize") { on: Boolean ->
+      normalize = on
+      main.post {
+        if (on) {
+          scan()
+          applyAllEnhancers()
+        } else {
+          enhancers.values.forEach { runCatching { it.enabled = false } }
+        }
       }
     }
 

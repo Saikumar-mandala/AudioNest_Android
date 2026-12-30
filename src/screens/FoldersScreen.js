@@ -71,7 +71,7 @@ export default function FoldersScreen() {
   if (!isAdmin) return <View style={styles.center}><Text style={styles.muted}>Admin only.</Text></View>;
 
   return (
-    <View style={[styles.container, { paddingTop: Math.max(insets.top, 16) }]}>
+    <View style={[styles.container, { paddingTop: 12 }]}>
       <Text style={styles.sub}>Organize your media into folders.</Text>
       <View style={styles.row}>
         <View style={styles.inputBox}>

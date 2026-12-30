@@ -87,7 +87,7 @@ export default function UploadScreen({ navigation }) {
   };
 
   const pickPoster = async () => {
-    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.8 });
+    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
     if (res.canceled) return;
     const a = res.assets?.[0];
     if (a) { setPoster(a); setPosterFrom(''); }
@@ -178,7 +178,7 @@ export default function UploadScreen({ navigation }) {
   const previewUri = poster ? poster.uri : chosenPoster ? POSTER_URL(chosenPoster) : null;
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={[styles.content, { paddingTop: Math.max(insets.top, 8) }]} showsVerticalScrollIndicator={false}>
+    <ScrollView style={styles.container} contentContainerStyle={[styles.content, { paddingTop: 12 }]} showsVerticalScrollIndicator={false}>
       <Text style={styles.sub}>Add a new song, video, or image to your library.</Text>
 
       <Focusable style={[styles.pickBtn, files.length && styles.pickBtnActive]} onPress={pickFile}>

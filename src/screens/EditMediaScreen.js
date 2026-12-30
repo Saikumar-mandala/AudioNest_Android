@@ -59,7 +59,7 @@ export default function EditMediaScreen({ route, navigation }) {
   }, []);
 
   const pickPoster = async () => {
-    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.8 });
+    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
     if (res.canceled) return;
     const a = res.assets?.[0];
     if (a) { setPosterFile(a); setRemovePoster(false); }
@@ -134,7 +134,7 @@ export default function EditMediaScreen({ route, navigation }) {
   const previewUri = posterFile ? posterFile.uri : existingPoster;
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={[styles.content, { paddingTop: Math.max(insets.top, 8) }]} showsVerticalScrollIndicator={false}>
+    <ScrollView style={styles.container} contentContainerStyle={[styles.content, { paddingTop: 12 }]} showsVerticalScrollIndicator={false}>
       <Text style={styles.sub}>Update the details of this media item.</Text>
       <Text style={styles.section}>Details</Text>
       <TextInput style={styles.input} value={title} onChangeText={setTitle} placeholder="Title" placeholderTextColor={colors.muted} />

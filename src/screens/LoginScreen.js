@@ -13,10 +13,13 @@ export default function LoginScreen({ navigation }) {
   const [error, setError] = useState(null);
 
   const submit = async () => {
+    const mail = email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) { setError('Enter a valid email address.'); return; }
+    if (!password) { setError('Enter your password.'); return; }
     setLoading(true);
     setError(null);
     try {
-      await login(email.trim(), password);
+      await login(mail, password);
       navigation.goBack();
     } catch (e) {
       setError(e.message);

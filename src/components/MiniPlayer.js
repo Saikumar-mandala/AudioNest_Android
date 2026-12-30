@@ -12,10 +12,7 @@ import { colors, radius } from '../theme';
 export default function MiniPlayer() {
   const p = usePlayer();
   const insets = useSafeAreaInsets();
-  let routeName = null;
-  try {
-    routeName = useNavigationState((s) => s?.routes?.[s.index]?.name) || null;
-  } catch {}
+  const routeName = useNavigationState((s) => s?.routes?.[s.index]?.name) || null;
   if (!p.current || routeName === 'Player') return null;
   const c = p.current;
   // The bottom tab bar shows on main sections and handles the bottom inset.
@@ -36,7 +33,7 @@ export default function MiniPlayer() {
           )}
           <View style={styles.meta}>
             <Text style={styles.title} numberOfLines={1}>{c.title}</Text>
-            <Text style={styles.sub} numberOfLines={1}>{[c.singer, c.album].filter(Boolean).join(' · ') || 'Now playing'}</Text>
+            <Text style={[styles.sub, p.errorMsg && styles.err]} numberOfLines={1}>{p.errorMsg || [c.singer, c.album].filter(Boolean).join(' · ') || 'Now playing'}</Text>
           </View>
         </Focusable>
         <Focusable onPress={p.prev} style={styles.ctrl} hitSlop={6}>
@@ -72,6 +69,7 @@ const styles = StyleSheet.create({
   meta: { flex: 1, marginLeft: 10, marginRight: 6 },
   title: { color: colors.text, fontSize: 14, fontWeight: '700' },
   sub: { color: colors.muted, fontSize: 12, marginTop: 2 },
+  err: { color: colors.danger },
   ctrl: { padding: 6 },
   playBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', marginHorizontal: 2 }
 });

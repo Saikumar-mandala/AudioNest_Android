@@ -11,7 +11,7 @@ import {
 
 // Horizontal slider for one EQ band. Drag on the phone; the - and + buttons
 // next to it also work with a TV remote.
-function BandSlider({ value, onChange, active }) {
+function BandSlider({ value, onChange, active, disabled }) {
   const [width, setWidth] = useState(0);
   const widthRef = useRef(0);
   const ratio = (value - EQ_MIN_DB) / (EQ_MAX_DB - EQ_MIN_DB);
@@ -21,6 +21,7 @@ function BandSlider({ value, onChange, active }) {
   const fillWidth = Math.abs(valueX - centerX);
 
   const setAt = (x) => {
+    if (disabled) return;
     const w = widthRef.current;
     if (w <= 0) return;
     const r = Math.max(0, Math.min(1, x / w));
@@ -36,8 +37,8 @@ function BandSlider({ value, onChange, active }) {
         widthRef.current = w;
         setWidth(w);
       }}
-      onStartShouldSetResponder={() => true}
-      onMoveShouldSetResponder={() => true}
+      onStartShouldSetResponder={() => !disabled}
+      onMoveShouldSetResponder={() => !disabled}
       onResponderGrant={(e) => setAt(e.nativeEvent.locationX)}
       onResponderMove={(e) => setAt(e.nativeEvent.locationX)}
     >
@@ -104,8 +105,9 @@ export default function EqualizerPanel() {
         {presets.map((name) => (
           <Focusable
             key={name}
-            style={[styles.chip, p.eqPreset === name && styles.chipActive]}
+            style={[styles.chip, p.eqPreset === name && styles.chipActive, !available && styles.disabled]}
             onPress={() => p.setEqPreset(name)}
+            disabled={!available}
           >
             <Text style={[styles.chipText, p.eqPreset === name && styles.chipTextActive]}>{name}</Text>
           </Focusable>
@@ -131,7 +133,7 @@ export default function EqualizerPanel() {
             >
               <Icon name="minus" size={18} color={colors.text} />
             </Focusable>
-            <BandSlider value={v} onChange={(db) => p.setEqBand(i, db)} active={p.eqOn} />
+            <BandSlider value={v} onChange={(db) => p.setEqBand(i, db)} active={p.eqOn} disabled={!available} />
             <Focusable
               style={styles.stepBtn}
               onPress={() => p.setEqBand(i, v + 1)}
@@ -190,5 +192,6 @@ const styles = StyleSheet.create({
   fill: { position: 'absolute', top: 0, bottom: 0, borderRadius: 3 },
   centerMark: { position: 'absolute', left: '50%', top: -2, bottom: -2, width: 1, backgroundColor: colors.borderLight },
   thumb: { position: 'absolute', width: 16, height: 16, borderRadius: 8, top: 8 },
-  hint: { color: colors.muted, fontSize: 11, lineHeight: 16, marginTop: 12 }
+  hint: { color: colors.muted, fontSize: 11, lineHeight: 16, marginTop: 12 },
+  disabled: { opacity: 0.45 }
 });

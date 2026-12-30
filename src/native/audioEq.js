@@ -53,3 +53,9 @@ export function eqRescan() {
     nativeModule?.rescan?.();
   } catch {}
 }
+
+export function eqSetNormalize(on) {
+  try {
+    nativeModule?.setNormalize?.(!!on);
+  } catch {}
+}

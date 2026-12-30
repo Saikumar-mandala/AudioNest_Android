@@ -13,10 +13,13 @@ export default function RegisterScreen({ navigation }) {
   const [error, setError] = useState(null);
 
   const submit = async () => {
+    const mail = email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) { setError('Enter a valid email address.'); return; }
+    if (password.length < 6) { setError('Password must be at least 6 characters.'); return; }
     setLoading(true);
     setError(null);
     try {
-      await register(email.trim(), password);
+      await register(mail, password);
       navigation.goBack();
     } catch (e) {
       setError(e.message);

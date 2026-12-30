@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, FlatList, Image,
   BackHandler, Modal, Pressable, ActivityIndicator
@@ -11,6 +11,8 @@ import { usePlayer, formatTime } from '../context/PlayerContext';
 import { useAuth } from '../context/AuthContext';
 import Focusable from '../components/Focusable';
 import { POSTER_URL, CAPTIONS_URL } from '../config';
+import { getToken } from '../authStorage';
+import { videoViewRef } from '../videoViewRef';
 import { parseVtt, cueAt } from '../utils/vtt';
 import { useLayout } from '../useLayout';
 import { colors, radius, cardShadow } from '../theme';
@@ -18,11 +20,25 @@ import { colors, radius, cardShadow } from '../theme';
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const BOOKMARKS_KEY = 'an:bookmarks';
 
-function SeekBar({ value, max, onChange, activeColor = colors.accent, style }) {
+function SeekBar({ value, max, onChange, activeColor = colors.accent, style, seekOnRelease = false }) {
   const [width, setWidth] = useState(0);
-  const ratio = max > 0 ? Math.min(1, Math.max(0, value / max)) : 0;
-  const seekAt = (x) => {
-    if (width > 0 && max > 0) onChange((Math.max(0, Math.min(width, x)) / width) * max);
+  const [dragValue, setDragValue] = useState(null);
+  const dragRef = useRef(null);
+  const shown = dragValue != null ? dragValue : value;
+  const ratio = max > 0 ? Math.min(1, Math.max(0, shown / max)) : 0;
+  const valueAt = (x) => (width > 0 && max > 0 ? (Math.max(0, Math.min(width, x)) / width) * max : null);
+  const onDrag = (x) => {
+    const v = valueAt(x);
+    if (v == null) return;
+    if (seekOnRelease) { dragRef.current = v; setDragValue(v); }
+    else onChange(v);
+  };
+  const onRelease = () => {
+    if (!seekOnRelease) return;
+    const v = dragRef.current;
+    dragRef.current = null;
+    setDragValue(null);
+    if (v != null) onChange(v);
   };
   const thumbLeft = Math.max(0, Math.min(width - 14, width * ratio - 7));
   return (
@@ -31,8 +47,10 @@ function SeekBar({ value, max, onChange, activeColor = colors.accent, style }) {
       onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
       onStartShouldSetResponder={() => true}
       onMoveShouldSetResponder={() => true}
-      onResponderGrant={(e) => seekAt(e.nativeEvent.locationX)}
-      onResponderMove={(e) => seekAt(e.nativeEvent.locationX)}
+      onResponderGrant={(e) => onDrag(e.nativeEvent.locationX)}
+      onResponderMove={(e) => onDrag(e.nativeEvent.locationX)}
+      onResponderRelease={onRelease}
+      onResponderTerminate={onRelease}
     >
       <View style={styles.sliderTrack}>
         <View style={[styles.sliderFill, { width: `${ratio * 100}%`, backgroundColor: activeColor }]} />
@@ -93,7 +111,9 @@ export default function PlayerScreen({ navigation }) {
     if (!captionsUrl) return;
     (async () => {
       try {
-        const res = await fetch(captionsUrl);
+        let token = null;
+        try { token = await getToken(); } catch {}
+        const res = await fetch(captionsUrl, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
         if (!res.ok) return;
         const text = await res.text();
         if (!cancelled) setCues(parseVtt(text));
@@ -141,7 +161,7 @@ export default function PlayerScreen({ navigation }) {
   // Video box, with the external caption line on top of it when captions are on.
   const videoBox = (
     <View style={styles.videoBox}>
-      <VideoView player={p.player} style={styles.video} contentFit="contain" nativeControls={false} />
+      <VideoView ref={(r) => { videoViewRef.current = r; }} player={p.player} style={styles.video} contentFit="contain" nativeControls={false} />
       {activeCue ? (
         <View pointerEvents="none" style={styles.captionBox}>
           <Text style={styles.captionText}>{activeCue.text}</Text>
@@ -191,7 +211,7 @@ export default function PlayerScreen({ navigation }) {
 
       {/* Progress */}
       <View style={styles.progressWrap}>
-        <SeekBar value={p.currentTime} max={p.duration} onChange={p.seekTo} />
+        <SeekBar value={p.currentTime} max={p.duration} onChange={p.seekTo} seekOnRelease />
         <View style={styles.timeRow}>
           <Text style={styles.time}>{formatTime(p.currentTime)}</Text>
           <Text style={styles.time}>{formatTime(p.duration)}</Text>
@@ -256,7 +276,40 @@ export default function PlayerScreen({ navigation }) {
           <Icon name="tune-vertical" size={20} color={p.eqOn ? colors.accent : colors.text} />
           <Text style={[styles.pillText, p.eqOn && styles.pillTextActive]}>Equalizer</Text>
         </Focusable>
+        {isVideo ? (
+          <>
+            <Focusable style={styles.pill} onPress={p.requestFullscreen}>
+              <Icon name="fullscreen" size={20} color={colors.text} />
+              <Text style={styles.pillText}>Fullscreen</Text>
+            </Focusable>
+            <Focusable style={styles.pill} onPress={p.togglePip}>
+              <Icon name="picture-in-picture-bottom-right-outline" size={20} color={colors.text} />
+              <Text style={styles.pillText}>PiP</Text>
+            </Focusable>
+          </>
+        ) : null}
+        {current.kind !== 'image' ? (
+          <Focusable
+            style={[styles.pill, p.downloads?.[current._id] && styles.pillActive]}
+            onPress={() => (p.downloads?.[current._id] ? p.removeDownloaded(current._id) : p.downloadTrack(current))}
+            disabled={p.downloading === current._id}
+          >
+            <Icon name={p.downloads?.[current._id] ? 'check-circle-outline' : 'download-outline'} size={20} color={p.downloads?.[current._id] ? colors.accent : colors.text} />
+            <Text style={[styles.pillText, p.downloads?.[current._id] && styles.pillTextActive]}>
+              {p.downloading === current._id ? `${Math.round((p.downloadProgress || 0) * 100)}%` : p.downloads?.[current._id] ? 'Offline' : 'Download'}
+            </Text>
+          </Focusable>
+        ) : null}
       </View>
+
+      {p.errorMsg ? (
+        <View style={styles.errorRow}>
+          <Text style={styles.errorText}>{p.errorMsg}</Text>
+          <Focusable style={styles.retryBtn} onPress={p.retry}>
+            <Text style={styles.retryText}>Retry</Text>
+          </Focusable>
+        </View>
+      ) : null}
 
       {p.buffering ? (
         <View style={styles.bufferingRow}>
@@ -440,7 +493,7 @@ export default function PlayerScreen({ navigation }) {
                   <View style={[styles.qItem, active && styles.qItemActive]}>
                     <Focusable
                       style={styles.qMain}
-                      onPress={() => { p.playItem(item, p.queue); setShowQueue(false); }}
+                      onPress={() => { p.loadIndex(index, true); setShowQueue(false); }}
                     >
                       {thumb ? (
                         <Image source={{ uri: thumb }} style={styles.qThumb} />
@@ -542,6 +595,10 @@ const styles = StyleSheet.create({
 
   bufferingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 18 },
   bufferingText: { color: colors.muted, fontSize: 13 },
+  errorRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 10, marginTop: 16 },
+  errorText: { color: colors.danger, fontSize: 13, textAlign: 'center' },
+  retryBtn: { backgroundColor: colors.accentSoft, borderWidth: 1, borderColor: colors.accent, borderRadius: radius.pill, paddingHorizontal: 16, paddingVertical: 8 },
+  retryText: { color: colors.accent, fontSize: 13, fontWeight: '700' },
 
   emptyWrap: { flex: 1, backgroundColor: colors.bg, paddingHorizontal: 12 },
   emptyBody: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },

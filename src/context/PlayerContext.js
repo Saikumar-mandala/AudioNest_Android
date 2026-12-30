@@ -1,48 +1,35 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState } from 'react-native';
+import { useAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { useVideoPlayer } from 'expo-video';
 import { apiFetch } from '../api';
 import { STREAM_URL, POSTER_URL } from '../config';
-import { EQ_PRESETS, EQ_MIN_DB, EQ_MAX_DB, eqSetEnabled, eqSetBands, eqRescan } from '../native/audioEq';
+import { EQ_PRESETS, EQ_MIN_DB, EQ_MAX_DB, eqSetEnabled, eqSetBands, eqRescan, eqSetNormalize } from '../native/audioEq';
+import { getDownloads, downloadMedia, removeDownload } from '../offline';
+import { videoViewRef } from '../videoViewRef';
 
 const PlayerContext = createContext(null);
 
 const SETTINGS_KEY = 'an:player:settings';
+const QUEUE_KEY = 'an:player:queue';
 const posKey = (id) => `an:pos:${id}`;
 const clampDb = (v) => Math.max(EQ_MIN_DB, Math.min(EQ_MAX_DB, Math.round(Number(v) || 0)));
 
-function loadSettings() {
-  // sync-ish: read cached; actual load in effect
-  return {};
-}
-
 export function PlayerProvider({ children }) {
-  const player = useVideoPlayer(null);
-  const [status, setStatus] = useState({ playing: false, currentTime: 0, duration: 0, isBuffering: false, didJustFinish: false });
-  const finishedRef = useRef(false);
-  useEffect(() => {
-    const id = setInterval(() => {
-      try {
-        const cur = player.currentTime || 0;
-        const dur = player.duration || 0;
-        const playing = !!player.playing;
-        let buf = 0;
-        try { buf = player.bufferedPosition || 0; } catch {};
-        const buffering = !!player.isBuffering;
-        let finished = false;
-        if (dur > 0 && cur >= dur - 0.25 && !playing && finishedRef.current === false) {
-          finished = true;
-          finishedRef.current = true;
-        }
-        if (cur < dur - 0.5) finishedRef.current = false;
-        setStatus({ playing, currentTime: cur, duration: dur, isBuffering: buffering, didJustFinish: finished });
-        setBuffered(buf);
-      } catch {}
-    }, 250);
-    return () => clearInterval(id);
-  }, [player]);
+  // Audio tracks use two expo-audio players, so the app can crossfade or start
+  // the next track with no gap. Video tracks use the expo-video player.
+  const a0 = useAudioPlayer(null, { updateInterval: 250 });
+  const a1 = useAudioPlayer(null, { updateInterval: 250 });
+  const videoPlayer = useVideoPlayer(null);
 
+  const a0Ref = useRef(a0);
+  const a1Ref = useRef(a1);
+  a0Ref.current = a0;
+  a1Ref.current = a1;
+  const activeAudioRef = useRef(a0);
+
+  const [status, setStatus] = useState({ playing: false, currentTime: 0, duration: 0, isBuffering: false });
   const [queue, setQueue] = useState([]);
   const [index, setIndex] = useState(-1);
   const [current, setCurrent] = useState(null);
@@ -58,14 +45,48 @@ export function PlayerProvider({ children }) {
   const [gapless, setGapless] = useState(false);
   const [errorMsg, setErrorMsg] = useState(null);
   const [buffered, setBuffered] = useState(0);
-  // Real-time equalizer: five bands (60, 230, 910, 3600, 14000 Hz) in dB.
   const [eqOn, setEqOnState] = useState(false);
   const [eqBands, setEqBandsState] = useState([0, 0, 0, 0, 0]);
   const [eqPreset, setEqPresetState] = useState('Flat');
+  const [sleepEnd, setSleepEnd] = useState(null);
+  const [downloads, setDownloadsState] = useState({});
+  const [downloading, setDownloading] = useState(null);
+  const [downloadProgress, setDownloadProgress] = useState(0);
 
   const S = useRef({});
   S.current = { queue, index, current, repeat, shuffle, volume, muted, rate, crossfade, normalize, gapless };
   const autoplayRef = useRef(true);
+  const loadTokenRef = useRef(0);
+  const fadeRef = useRef(null);
+  const restoreTimerRef = useRef(null);
+  const sleepTimerRef = useRef(null);
+  const downloadsRef = useRef({});
+  downloadsRef.current = downloads;
+  const swappedIdRef = useRef(null);
+  const preloadedRef = useRef(null);
+  const lastStatusRef = useRef({ playing: false, currentTime: 0, duration: 0, isBuffering: false });
+
+  const otherAudio = () => (activeAudioRef.current === a0Ref.current ? a1Ref.current : a0Ref.current);
+  const srcFor = (item) => downloadsRef.current[item._id] || STREAM_URL(item._id);
+  const metaFor = (item) => ({
+    title: item.title || 'AudioNest',
+    artist: [item.singer, item.album].filter(Boolean).join(' • ') || 'AudioNest',
+    albumTitle: item.album || undefined,
+    artworkUrl: POSTER_URL(item) || undefined
+  });
+
+  // Ask Android for audio focus and handle phone calls / other apps.
+  // interruptionMode "doNotMix" pauses playback when another app takes focus,
+  // and resumes it when focus returns.
+  useEffect(() => {
+    setAudioModeAsync({
+      playsInSilentMode: true,
+      shouldPlayInBackground: true,
+      interruptionMode: 'doNotMix',
+      allowsRecording: false,
+      shouldRouteThroughEarpiece: false
+    }).catch(() => {});
+  }, []);
 
   // Load settings
   useEffect(() => {
@@ -94,8 +115,57 @@ export function PlayerProvider({ children }) {
     AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify({ volume, muted, rate, shuffle, repeat, captionsOn, crossfade, normalize, gapless, eqOn, eqBands, eqPreset })).catch(() => {});
   }, [volume, muted, rate, shuffle, repeat, captionsOn, crossfade, normalize, gapless, eqOn, eqBands, eqPreset]);
 
-  // Apply the equalizer to the player. The native Android module changes the
-  // sound while it plays, so the audio updates as soon as a band or preset moves.
+  // Persist queue so it survives an app reload.
+  useEffect(() => {
+    AsyncStorage.setItem(QUEUE_KEY, JSON.stringify({ queue, index, current, shuffle, repeat })).catch(() => {});
+  }, [queue, index, current, shuffle, repeat]);
+
+  // Load the offline download map once on start.
+  useEffect(() => {
+    getDownloads().then((m) => { downloadsRef.current = m || {}; setDownloadsState(m || {}); }).catch(() => {});
+  }, []);
+
+  const downloadTrack = async (item) => {
+    if (!item?._id || downloading) return;
+    setDownloading(item._id);
+    setDownloadProgress(0);
+    try {
+      const map = await downloadMedia(item, (p) => setDownloadProgress(p));
+      setDownloadsState(map);
+    } catch (e) {
+      setErrorMsg(e.message || 'Download failed.');
+    } finally {
+      setDownloading(null);
+      setDownloadProgress(0);
+    }
+  };
+  const removeDownloaded = async (id) => {
+    try {
+      const map = await removeDownload(id);
+      setDownloadsState(map);
+    } catch {}
+  };
+
+  // Restore the saved queue once on start.
+  useEffect(() => {
+    (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(QUEUE_KEY);
+        if (!raw) return;
+        const saved = JSON.parse(raw);
+        if (Array.isArray(saved.queue) && saved.queue.length) {
+          autoplayRef.current = false;
+          S.current.queue = saved.queue;
+          setQueue(saved.queue);
+          const i = Number.isInteger(saved.index) && saved.index >= 0 && saved.index < saved.queue.length ? saved.index : 0;
+          setIndex(i);
+          setCurrent(saved.queue[i] || saved.current || saved.queue[0]);
+        }
+      } catch {}
+    })();
+  }, []);
+
+  // Equalizer + native volume normalization.
   useEffect(() => {
     if (!eqOn) { eqSetEnabled(false); return; }
     eqSetEnabled(true);
@@ -103,78 +173,184 @@ export function PlayerProvider({ children }) {
     eqRescan();
   }, [eqOn, eqBands, current?._id]);
 
-  // Enable background playback + lock screen notification
   useEffect(() => {
-    try {
-      player.staysActiveInBackground = true;
-      player.showNowPlayingNotification = true;
-    } catch {}
-  }, [player]);
+    eqSetNormalize(normalize);
+  }, [normalize, current?._id]);
 
-  // Apply volume/rate to player
+  // Video background playback + lock screen notification.
   useEffect(() => {
     try {
-      player.volume = volume;
-      player.muted = muted;
-      player.playbackRate = rate;
+      videoPlayer.staysActiveInBackground = true;
+      videoPlayer.showNowPlayingNotification = true;
+    } catch {}
+  }, [videoPlayer]);
+
+  // Apply volume / mute / rate to every player.
+  useEffect(() => {
+    try {
+      a0.volume = volume; a1.volume = volume;
+      a0.muted = muted; a1.muted = muted;
+      a0.playbackRate = rate; a1.playbackRate = rate;
+      videoPlayer.volume = volume; videoPlayer.muted = muted; videoPlayer.playbackRate = rate;
     } catch {}
   }, [volume, muted, rate, current?._id]);
 
+  const getActive = () => {
+    const c = S.current.current;
+    if (!c) return null;
+    if (c.kind === 'video') return videoPlayer;
+    if (c.kind === 'audio') return activeAudioRef.current;
+    return null;
+  };
+
+  // Status updates: read the active player at a low rate and write only on change.
+  useEffect(() => {
+    const write = () => {
+      const p = getActive();
+      const l = lastStatusRef.current;
+      if (!p) {
+        if (l.playing || l.currentTime || l.duration) {
+          lastStatusRef.current = { playing: false, currentTime: 0, duration: 0, isBuffering: false };
+          setStatus({ playing: false, currentTime: 0, duration: 0, isBuffering: false });
+        }
+        return;
+      }
+      let playing = false, cur = 0, dur = 0, buf = false;
+      try {
+        playing = !!p.playing;
+        cur = p.currentTime || 0;
+        dur = p.duration || 0;
+        buf = !!p.isBuffering;
+      } catch {}
+      let changed = false;
+      const next = { ...l };
+      if (Math.abs((l.currentTime || 0) - cur) > 0.2) { next.currentTime = cur; changed = true; }
+      if (Math.abs((l.duration || 0) - dur) > 0.2) { next.duration = dur; changed = true; }
+      if (l.playing !== playing) { next.playing = playing; changed = true; }
+      if (l.isBuffering !== buf) { next.isBuffering = buf; changed = true; }
+      if (changed) {
+        lastStatusRef.current = next;
+        setStatus({ playing: next.playing, currentTime: next.currentTime, duration: next.duration, isBuffering: next.isBuffering });
+      }
+      try {
+        const b = p.bufferedPosition || 0;
+        if (Math.abs(b - buffered) > 0.5) setBuffered(b);
+      } catch {}
+    };
+    write();
+    const id = setInterval(write, 300);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [videoPlayer]);
+
   const savePosNow = async () => {
     const c = S.current.current;
-    if (!player || !c) return;
-    const t = player.currentTime || 0;
-    const d = player.duration || 0;
+    const p = getActive();
+    if (!p || !c) return;
+    let t = 0, d = 0;
+    try { t = p.currentTime || 0; d = p.duration || 0; } catch {}
     if (t > 5 && d && t < d - 3) {
       try { await AsyncStorage.setItem(posKey(c._id), String(t)); } catch {}
     }
   };
 
-  // Save the play position when the app goes to the background.
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState !== 'active') savePosNow();
     });
     return () => { try { sub.remove(); } catch {} };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [player]);
+  }, []);
 
-  // Load track
+  const preview = (item) => (item ? POSTER_URL(item) || undefined : undefined);
+
+  // Wait for the player duration, restore the saved position, then start.
+  const waitAndStart = (p, token, saved, isVideo) => {
+    const apply = (attempt = 0) => {
+      if (token !== loadTokenRef.current) return;
+      let dur = 0;
+      try { dur = p.duration || 0; } catch {}
+      if (dur > 0 || attempt >= 25) {
+        try {
+          if (saved > 5 && dur > 0) {
+            const t = Math.min(saved, dur - 1);
+            if (isVideo) p.currentTime = t; else p.seekTo(t);
+          }
+          if (autoplayRef.current) p.play();
+          autoplayRef.current = true;
+        } catch {}
+        return;
+      }
+      restoreTimerRef.current = setTimeout(() => apply(attempt + 1), 150);
+    };
+    apply();
+  };
+
+  // Load the current track.
   useEffect(() => {
+    const token = ++loadTokenRef.current;
+    if (restoreTimerRef.current) { clearTimeout(restoreTimerRef.current); restoreTimerRef.current = null; }
     if (!current) {
-      try { player.pause(); } catch {}
+      try { a0.pause(); a1.pause(); videoPlayer.pause(); } catch {}
       return;
     }
+    if (current.kind === 'image') {
+      try { a0.pause(); a1.pause(); videoPlayer.pause(); } catch {}
+      setErrorMsg(null);
+      return;
+    }
+    // Skip reload when crossfade or gapless already started this track.
+    if (swappedIdRef.current === current._id) return;
+
     (async () => {
       try {
         setErrorMsg(null);
-        player.replace(STREAM_URL(current._id));
-        try {
-          player.metadata = {
-            title: current.title,
-            artist: [current.singer, current.album].filter(Boolean).join(' • '),
-            artworkUrl: POSTER_URL(current) || undefined
-          };
-        } catch {}
-        // restore position
-        const saved = Number(await AsyncStorage.getItem(posKey(current._id)) || 0);
-        // wait a tick for metadata
-        setTimeout(() => {
+        let saved = 0;
+        try { saved = Number(await AsyncStorage.getItem(posKey(current._id)) || 0); } catch {}
+        if (token !== loadTokenRef.current) return;
+
+        if (current.kind === 'video') {
+          const other = otherAudio();
+          try { a0.pause(); a1.pause(); other.clearLockScreenControls?.(); } catch {}
+          try { activeAudioRef.current.clearLockScreenControls?.(); } catch {}
+          videoPlayer.replace(srcFor(current));
           try {
-            if (saved > 5) player.currentTime = saved;
-            if (autoplayRef.current) player.play();
-            autoplayRef.current = true;
+            videoPlayer.metadata = { title: current.title, artist: metaFor(current).artist, artworkUrl: preview(current) };
           } catch {}
-        }, 300);
+          waitAndStart(videoPlayer, token, saved, true);
+        } else {
+          // Audio track on expo-audio.
+          try { videoPlayer.pause(); } catch {}
+          const active = activeAudioRef.current;
+          const other = otherAudio();
+          try {
+            other.pause();
+            other.clearLockScreenControls?.();
+            other.replace(null);
+            other.volume = S.current.volume ?? 1;
+          } catch {}
+          preloadedRef.current = null;
+          active.replace(srcFor(current));
+          try {
+            active.volume = S.current.volume ?? 1;
+            active.muted = S.current.muted;
+            active.playbackRate = S.current.rate || 1;
+            active.setActiveForLockScreen(true, metaFor(current), {
+              showSeekForward: true, showSeekBackward: true, showNextTrack: true, showPreviousTrack: true
+            });
+          } catch {}
+          waitAndStart(active, token, saved, false);
+        }
       } catch (e) {
         console.warn('player load failed', e);
         setErrorMsg('Cannot play this media right now.');
       }
     })();
-    // count play
-    if (current?._id) {
+
+    if (current?._id && autoplayRef.current) {
       apiFetch(`/api/media/${current._id}/play`, { method: 'POST' }).catch(() => {});
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current?._id]);
 
   const pickNextIndex = (auto = true) => {
@@ -192,6 +368,35 @@ export function PlayerProvider({ children }) {
     return -1;
   };
 
+  const clearFade = () => {
+    if (fadeRef.current) { clearInterval(fadeRef.current); fadeRef.current = null; }
+  };
+
+  // Preload the next audio track into the other player when gapless is on.
+  const preloadNext = () => {
+    preloadedRef.current = null;
+    if (!S.current.gapless) return;
+    const cur = S.current.current;
+    if (!cur || cur.kind !== 'audio') return;
+    const n = pickNextIndex(false);
+    if (n === -1) return;
+    const next = S.current.queue[n];
+    if (!next || next.kind !== 'audio' || next._id === cur._id) return;
+    const other = otherAudio();
+    try {
+      other.pause();
+      other.replace(srcFor(next));
+      other.volume = 0;
+      other.muted = true;
+      preloadedRef.current = next._id;
+    } catch {}
+  };
+
+  useEffect(() => {
+    preloadNext();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gapless, current?._id, queue.length, index, repeat, shuffle]);
+
   const playItem = (item, list, opts = {}) => {
     const q = list && list.length ? [...list] : [item];
     let i = q.findIndex((x) => x._id === item._id);
@@ -201,6 +406,10 @@ export function PlayerProvider({ children }) {
       q.splice(0, q.length, item, ...rest);
       i = 0;
     }
+    clearFade();
+    swappedIdRef.current = null;
+    preloadedRef.current = null;
+    autoplayRef.current = true;
     S.current.queue = q;
     setQueue(q);
     setIndex(i);
@@ -211,44 +420,82 @@ export function PlayerProvider({ children }) {
     const q = [...(items || [])];
     if (!q.length) return;
     if (opts.shuffle) q.sort(() => Math.random() - 0.5);
+    clearFade();
+    swappedIdRef.current = null;
+    preloadedRef.current = null;
+    autoplayRef.current = true;
     S.current.queue = q;
     setQueue(q);
     setIndex(0);
     setCurrent(q[0]);
   };
 
-  const fadeTo = (target, ms, done) => {
-    if (ms <= 0) { try { player.volume = target; } catch {} ; done && done(); return; }
-    const steps = 10;
-    const stepMs = ms / steps;
-    const start = player.volume || 0;
+  // Crossfade from the active audio player to the other one.
+  const crossfadeTo = (n, nextItem, cf) => {
+    clearFade();
+    const from = activeAudioRef.current;
+    const to = otherAudio();
+    const startVol = S.current.volume ?? 1;
+    try {
+      to.pause();
+      to.replace(srcFor(nextItem));
+      to.muted = S.current.muted;
+      to.volume = 0;
+      to.playbackRate = S.current.rate || 1;
+      to.play();
+      to.setActiveForLockScreen(true, metaFor(nextItem), { showSeekForward: true, showSeekBackward: true });
+    } catch {
+      swappedIdRef.current = null;
+      autoplayRef.current = true;
+      setIndex(n);
+      setCurrent(nextItem);
+      return;
+    }
+    const steps = 20;
+    const stepMs = Math.max(1, cf) * 1000 / steps;
     let i = 0;
-    const id = setInterval(() => {
+    fadeRef.current = setInterval(() => {
       i++;
-      const v = start + (target - start) * (i / steps);
-      try { player.volume = Math.max(0, Math.min(1, v)); } catch {}
-      if (i >= steps) { clearInterval(id); done && done(); }
+      const t = i / steps;
+      try {
+        to.volume = Math.max(0, Math.min(1, startVol * t));
+        from.volume = Math.max(0, Math.min(1, startVol * (1 - t)));
+      } catch {}
+      if (i >= steps) {
+        clearFade();
+        try {
+          from.pause();
+          from.clearLockScreenControls?.();
+          from.replace(null);
+          from.volume = startVol;
+        } catch {}
+        activeAudioRef.current = to;
+        preloadedRef.current = null;
+        swappedIdRef.current = nextItem._id;
+        S.current.index = n;
+        S.current.current = nextItem;
+        setIndex(n);
+        setCurrent(nextItem);
+      }
     }, stepMs);
   };
 
-  const goTo = (n, opts = {}) => {
+  const goTo = (n) => {
     if (n < 0 || n >= S.current.queue.length) return;
     savePosNow();
-    const cf = S.current.crossfade || crossfade;
-    const doSwitch = () => {
-      setIndex(n);
-      setCurrent(S.current.queue[n]);
-      // fade in
-      if (cf > 0) {
-        try { player.volume = 0; } catch {}
-        fadeTo(volume || 1, cf * 500);
-      }
-    };
-    if (cf > 0 && S.current.current) {
-      fadeTo(0, cf * 500, doSwitch);
-    } else {
-      doSwitch();
+    const nextItem = S.current.queue[n];
+    const cur = S.current.current;
+    const cf = S.current.crossfade || 0;
+    const bothAudio = cur?.kind === 'audio' && nextItem?.kind === 'audio' && cur._id !== nextItem._id;
+    if (cf > 0 && bothAudio) {
+      crossfadeTo(n, nextItem, cf);
+      return;
     }
+    clearFade();
+    swappedIdRef.current = null;
+    autoplayRef.current = true;
+    setIndex(n);
+    setCurrent(nextItem);
   };
 
   const next = () => {
@@ -257,10 +504,14 @@ export function PlayerProvider({ children }) {
   };
 
   const prev = () => {
-    if ((player.currentTime || 0) > 3) {
-      try { player.currentTime = 0; } catch {}
-      return;
-    }
+    clearFade();
+    const p = getActive();
+    try {
+      if (p && (p.currentTime || 0) > 3) {
+        if (p === videoPlayer) p.currentTime = 0; else p.seekTo(0);
+        return;
+      }
+    } catch {}
     const { queue: q, index: i, repeat: r, shuffle: sh } = S.current;
     if (!q.length) return;
     let n = i - 1;
@@ -274,63 +525,96 @@ export function PlayerProvider({ children }) {
   };
 
   const togglePlay = () => {
-    if (!current) return;
-    if (player.playing) player.pause();
-    else player.play();
+    const c = current;
+    if (!c || c.kind === 'image') return;
+    const p = getActive();
+    if (!p) return;
+    try {
+      if (p.playing) p.pause(); else p.play();
+    } catch {}
   };
 
-  const pause = () => { try { player.pause(); } catch {} };
+  const pause = () => {
+    try { getActive()?.pause(); } catch {}
+  };
 
   const loadIndex = (n, autoplay = true) => {
     const q = S.current.queue;
     const m = q[n];
     if (!m) return;
+    const p = getActive();
+    if (autoplay && m._id === S.current.current?._id && p && p.playing) return;
+    clearFade();
+    swappedIdRef.current = null;
+    preloadedRef.current = null;
     autoplayRef.current = autoplay;
     setIndex(n);
     setCurrent(m);
-    if (autoplay) {
-      // playback triggered by the current?._id effect
-    }
   };
 
   const toggleGapless = () => setGapless((g) => !g);
 
-  const preloadNext = () => {
-    // Android (expo-video) has no separate preload player wired up here; keep for API parity.
-    return;
-  };
-
   const requestFullscreen = () => {
-    // Fullscreen is handled by the VideoView in PlayerScreen; kept for API parity.
-    return;
+    try { videoViewRef.current?.enterFullscreen?.().catch(() => {}); } catch {}
   };
 
   const togglePip = () => {
-    // Picture-in-picture needs native config; kept for API parity.
-    return;
+    try { videoViewRef.current?.startPictureInPicture?.().catch(() => {}); } catch {}
   };
 
   const seekTo = (t) => {
-    try { player.currentTime = t; } catch {}
+    const p = getActive();
+    if (!p) return;
+    try {
+      let d = 0;
+      try { d = p.duration || 0; } catch {}
+      const v = d > 0 ? Math.max(0, Math.min(d, t)) : Math.max(0, t);
+      if (p === videoPlayer) p.currentTime = v; else p.seekTo(v);
+      lastStatusRef.current.currentTime = v;
+      setStatus((s) => ({ ...s, currentTime: v }));
+    } catch {}
   };
 
-  const skip = (s) => seekTo((player.currentTime || 0) + s);
+  const skip = (s) => {
+    const p = getActive();
+    seekTo(((p && p.currentTime) || 0) + s);
+  };
+
+  const retry = () => {
+    const c = S.current.current;
+    if (!c || c.kind === 'image') return;
+    setErrorMsg(null);
+    try {
+      const p = getActive();
+      if (!p) return;
+      p.replace(srcFor(c));
+      p.play();
+    } catch {}
+  };
 
   const changeVolume = (v) => {
     const vol = Math.max(0, Math.min(1, v));
-    try { player.volume = vol; player.muted = vol === 0; } catch {}
+    clearFade();
+    try {
+      a0.volume = vol; a1.volume = vol; a0.muted = vol === 0; a1.muted = vol === 0;
+      videoPlayer.volume = vol; videoPlayer.muted = vol === 0;
+    } catch {}
     setVolumeState(vol);
     setMutedState(vol === 0);
   };
 
   const toggleMute = () => {
     const nextMuted = !S.current.muted;
-    try { player.muted = nextMuted; } catch {}
+    try {
+      a0.muted = nextMuted; a1.muted = nextMuted; videoPlayer.muted = nextMuted;
+    } catch {}
     setMutedState(nextMuted);
   };
 
   const setRate = (r) => {
-    try { player.playbackRate = r; } catch {}
+    try {
+      a0.playbackRate = r; a1.playbackRate = r; videoPlayer.playbackRate = r;
+    } catch {}
     setRateState(r);
   };
 
@@ -340,16 +624,15 @@ export function PlayerProvider({ children }) {
 
   const toggleShuffle = () => setShuffle((s) => !s);
 
-  // Equalizer controls
   const setEqOn = (on) => setEqOnState(!!on);
   const setEqBand = (i, db) => {
     if (i < 0 || i >= 5) return;
     const v = clampDb(db);
     setEqBandsState((prev) => {
       if (prev[i] === v) return prev;
-      const next = [...prev];
-      next[i] = v;
-      return next;
+      const n = [...prev];
+      n[i] = v;
+      return n;
     });
     setEqPresetState('Custom');
   };
@@ -402,34 +685,120 @@ export function PlayerProvider({ children }) {
     } else if (wasCurrent) {
       const ni = Math.min(i, q.length - 1);
       setIndex(ni);
+      autoplayRef.current = true;
+      swappedIdRef.current = null;
       setCurrent(q[ni]);
     }
   };
 
   const stop = async () => {
     await savePosNow();
-    try { player.pause(); } catch {}
+    clearFade();
+    try {
+      a0.pause(); a1.pause(); videoPlayer.pause();
+      a0.clearLockScreenControls?.(); a1.clearLockScreenControls?.();
+      a0.replace(null); a1.replace(null);
+    } catch {}
+    swappedIdRef.current = null;
+    preloadedRef.current = null;
     setQueue([]);
     setIndex(-1);
     setCurrent(null);
   };
 
-  // Auto-next on finish: poll status
-  useEffect(() => {
-    if (status?.didJustFinish) {
-      if (S.current.repeat === 'one') {
-        try { player.replay(); } catch { player.play(); }
-        return;
-      }
-      const n = pickNextIndex(false);
-      if (n === -1) return;
-      goTo(n);
+  // Finish handling: true gapless swap for audio, or normal next track.
+  const handleFinishRef = useRef(null);
+  handleFinishRef.current = (p) => {
+    const cur = S.current.current;
+    if (!cur) return;
+    if (S.current.repeat === 'one') {
+      try {
+        if (p === videoPlayer) p.currentTime = 0; else p.seekTo(0);
+        p.play();
+      } catch {}
+      return;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status?.didJustFinish]);
+    const n = pickNextIndex(false);
+    if (n === -1) return;
+    const nextItem = S.current.queue[n];
+    // True gapless: the next audio track is already loaded in the other player.
+    if (nextItem && nextItem.kind === 'audio' && S.current.gapless && preloadedRef.current === nextItem._id) {
+      const from = activeAudioRef.current;
+      const to = otherAudio();
+      try {
+        from.pause();
+        from.clearLockScreenControls?.();
+        from.replace(null);
+        to.muted = S.current.muted;
+        to.volume = S.current.volume ?? 1;
+        to.playbackRate = S.current.rate || 1;
+        to.seekTo(0);
+        to.play();
+        to.setActiveForLockScreen(true, metaFor(nextItem), { showSeekForward: true, showSeekBackward: true });
+      } catch {}
+      activeAudioRef.current = to;
+      preloadedRef.current = null;
+      swappedIdRef.current = nextItem._id;
+      S.current.index = n;
+      S.current.current = nextItem;
+      setIndex(n);
+      setCurrent(nextItem);
+      return;
+    }
+    goTo(n);
+  };
+
+  useEffect(() => {
+    const subs = [];
+    [a0, a1].forEach((pl) => {
+      try {
+        const s = pl.addListener('playbackStatusUpdate', (st) => {
+          if (!st) return;
+          const state = String(st.playbackState || '').toLowerCase();
+          if (state.includes('error')) setErrorMsg('Cannot play this media right now.');
+          if (st.didJustFinish && pl === activeAudioRef.current) handleFinishRef.current?.(pl);
+        });
+        if (s) subs.push(s);
+      } catch {}
+    });
+    return () => subs.forEach((s) => { try { s.remove(); } catch {} });
+  }, [a0, a1]);
+
+  useEffect(() => {
+    let sub;
+    try {
+      sub = videoPlayer.addListener('playToEnd', () => { handleFinishRef.current?.(videoPlayer); });
+    } catch {}
+    const subErr = (() => {
+      try {
+        return videoPlayer.addListener('statusChange', (e) => {
+          if (e?.error) setErrorMsg('Cannot play this media right now.');
+        });
+      } catch { return null; }
+    })();
+    return () => { try { sub?.remove(); } catch {}; try { subErr?.remove(); } catch {} };
+  }, [videoPlayer]);
+
+  const setSleepTimer = (minutes) => {
+    if (sleepTimerRef.current) { clearTimeout(sleepTimerRef.current); sleepTimerRef.current = null; }
+    const m = Number(minutes) || 0;
+    if (m <= 0) { setSleepEnd(null); return; }
+    setSleepEnd(Date.now() + m * 60000);
+    sleepTimerRef.current = setTimeout(() => {
+      try { a0.pause(); a1.pause(); videoPlayer.pause(); } catch {}
+      setSleepEnd(null);
+      sleepTimerRef.current = null;
+    }, m * 60000);
+  };
+
+  useEffect(() => () => {
+    clearFade();
+    if (restoreTimerRef.current) clearTimeout(restoreTimerRef.current);
+    if (sleepTimerRef.current) clearTimeout(sleepTimerRef.current);
+  }, []);
 
   const value = useMemo(() => ({
-    player,
+    player: videoPlayer,
     queue, index, current, status,
     playing: status?.playing ?? false,
     currentTime: status?.currentTime ?? 0,
@@ -437,13 +806,14 @@ export function PlayerProvider({ children }) {
     buffering: status?.isBuffering ?? false,
     volume, muted, rate, shuffle, repeat, captionsOn, crossfade, normalize, gapless,
     eqOn, eqBands, eqPreset,
-    buffered, errorMsg,
+    buffered, errorMsg, sleepEnd,
+    setSleepTimer, downloads, downloading, downloadProgress, downloadTrack, removeDownloaded,
     playItem, playAll, playNext, addToQueue, removeFromQueue,
     loadIndex, pause, preloadNext, requestFullscreen, togglePip, toggleGapless,
-    next, prev, togglePlay, seekTo, skip,
+    next, prev, togglePlay, seekTo, skip, retry,
     changeVolume, toggleMute, setRate, cycleRepeat, toggleShuffle,
     setCaptionsOn, setCrossfade, setNormalize, setEqOn, setEqBand, setEqPreset, stop, savePosNow
-  }), [player, queue, index, current, status, volume, muted, rate, shuffle, repeat, captionsOn, crossfade, normalize, gapless, eqOn, eqBands, eqPreset, buffered, errorMsg]);
+  }), [videoPlayer, queue, index, current, status, volume, muted, rate, shuffle, repeat, captionsOn, crossfade, normalize, gapless, eqOn, eqBands, eqPreset, buffered, errorMsg, sleepEnd, downloads, downloading, downloadProgress]);
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;
 }

@@ -37,7 +37,7 @@ export default function HomeScreen({ navigation }) {
   const { user, ready, isAdmin } = useAuth();
   const player = usePlayer();
   const insets = useSafeAreaInsets();
-  const { columns, contentWidth } = useLayout();
+  const { columns, contentWidth, isTV } = useLayout();
   const gap = 14;
   const cardWidth = (contentWidth - 32 - (columns - 1) * gap) / columns;
   const [items, setItems] = useState([]);
@@ -99,12 +99,14 @@ export default function HomeScreen({ navigation }) {
     }, [ready, kind, folder, album, singer, tag, year, composer, sort])
   );
 
+  const lastQRef = React.useRef(q);
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || lastQRef.current === q) return;
+    lastQRef.current = q;
     const t = setTimeout(() => load(), 400);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q]);
+  }, [q, ready]);
 
   const albums = useMemo(() => uniq(items.map((m) => m.album)), [items]);
   const singers = useMemo(() => uniq(items.map((m) => m.singer)), [items]);
@@ -117,6 +119,15 @@ export default function HomeScreen({ navigation }) {
   const play = (m) => {
     player.playItem(m, items);
     navigation.navigate('Player');
+  };
+
+  // Long press a card to add it to the queue without starting it.
+  const showQueueMenu = (m) => {
+    Alert.alert(m.title || 'Item', 'Queue actions', [
+      { text: 'Play next', onPress: () => player.playNext(m) },
+      { text: 'Add to queue', onPress: () => player.addToQueue(m) },
+      { text: 'Cancel', style: 'cancel' }
+    ]);
   };
 
   const clearFilters = () => {
@@ -272,13 +283,15 @@ export default function HomeScreen({ navigation }) {
         key={`grid-${columns}`}
         data={items}
         keyExtractor={(m) => String(m._id)}
-        renderItem={({ item }) => (
+        renderItem={({ item, index }) => (
           <MediaCard
             item={item}
+            hasPreferredFocus={isTV && index === 0}
             width={cardWidth}
             selectable={selectionMode}
             selected={selectedIds.includes(item._id)}
             onPress={() => (selectionMode ? toggleSelected(item._id) : play(item))}
+            onMore={!selectionMode ? () => showQueueMenu(item) : undefined}
             onEdit={isAdmin && !selectionMode ? () => navigation.navigate('EditMedia', { id: item._id, item }) : undefined}
           />
         )}
@@ -386,7 +399,7 @@ const styles = StyleSheet.create({
   },
   smallBtnText: { color: colors.accent, fontSize: 12, fontWeight: '700' },
   selBar: {
-    position: 'absolute', bottom: 12, alignSelf: 'center', width: '90%', maxWidth: 560,
+    position: 'absolute', bottom: 84, alignSelf: 'center', width: '90%', maxWidth: 560,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12,
     backgroundColor: colors.surface2, borderRadius: radius.lg,
     borderWidth: 1, borderColor: colors.borderLight,
