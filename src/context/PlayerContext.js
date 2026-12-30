@@ -1,6 +1,5 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { AppState } from 'react-native';
 import { useAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { useVideoPlayer } from 'expo-video';
 import { apiFetch } from '../api';
@@ -13,7 +12,6 @@ const PlayerContext = createContext(null);
 
 const SETTINGS_KEY = 'an:player:settings';
 const QUEUE_KEY = 'an:player:queue';
-const posKey = (id) => `an:pos:${id}`;
 const clampDb = (v) => Math.max(EQ_MIN_DB, Math.min(EQ_MAX_DB, Math.round(Number(v) || 0)));
 
 export function PlayerProvider({ children }) {
@@ -39,7 +37,6 @@ export function PlayerProvider({ children }) {
   const [rate, setRateState] = useState(1);
   const [shuffle, setShuffle] = useState(false);
   const [repeat, setRepeat] = useState('off'); // off | all | one
-  const [captionsOn, setCaptionsOn] = useState(false);
   const [crossfade, setCrossfade] = useState(0);
   const [normalize, setNormalize] = useState(false);
   const [gapless, setGapless] = useState(false);
@@ -64,6 +61,7 @@ export function PlayerProvider({ children }) {
   downloadsRef.current = downloads;
   const swappedIdRef = useRef(null);
   const preloadedRef = useRef(null);
+  const loadingSourceRef = useRef(false);
   const lastStatusRef = useRef({ playing: false, currentTime: 0, duration: 0, isBuffering: false });
 
   const otherAudio = () => (activeAudioRef.current === a0Ref.current ? a1Ref.current : a0Ref.current);
@@ -99,7 +97,6 @@ export function PlayerProvider({ children }) {
         if (typeof s.rate === 'number') setRateState(s.rate);
         if (typeof s.shuffle === 'boolean') setShuffle(s.shuffle);
         if (['off', 'all', 'one'].includes(s.repeat)) setRepeat(s.repeat);
-        if (typeof s.captionsOn === 'boolean') setCaptionsOn(s.captionsOn);
         if (typeof s.crossfade === 'number') setCrossfade(s.crossfade);
         if (typeof s.normalize === 'boolean') setNormalize(s.normalize);
         if (typeof s.gapless === 'boolean') setGapless(s.gapless);
@@ -112,8 +109,8 @@ export function PlayerProvider({ children }) {
 
   // Persist settings
   useEffect(() => {
-    AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify({ volume, muted, rate, shuffle, repeat, captionsOn, crossfade, normalize, gapless, eqOn, eqBands, eqPreset })).catch(() => {});
-  }, [volume, muted, rate, shuffle, repeat, captionsOn, crossfade, normalize, gapless, eqOn, eqBands, eqPreset]);
+    AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify({ volume, muted, rate, shuffle, repeat, crossfade, normalize, gapless, eqOn, eqBands, eqPreset })).catch(() => {});
+  }, [volume, muted, rate, shuffle, repeat, crossfade, normalize, gapless, eqOn, eqBands, eqPreset]);
 
   // Persist queue so it survives an app reload.
   useEffect(() => {
@@ -206,6 +203,7 @@ export function PlayerProvider({ children }) {
   // Status updates: read the active player at a low rate and write only on change.
   useEffect(() => {
     const write = () => {
+      if (loadingSourceRef.current) return;
       const p = getActive();
       const l = lastStatusRef.current;
       if (!p) {
@@ -243,42 +241,29 @@ export function PlayerProvider({ children }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [videoPlayer]);
 
-  const savePosNow = async () => {
-    const c = S.current.current;
-    const p = getActive();
-    if (!p || !c) return;
-    let t = 0, d = 0;
-    try { t = p.currentTime || 0; d = p.duration || 0; } catch {}
-    if (t > 5 && d && t < d - 3) {
-      try { await AsyncStorage.setItem(posKey(c._id), String(t)); } catch {}
-    }
-  };
-
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (nextState) => {
-      if (nextState !== 'active') savePosNow();
-    });
-    return () => { try { sub.remove(); } catch {} };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const preview = (item) => (item ? POSTER_URL(item) || undefined : undefined);
 
-  // Wait for the player duration, restore the saved position, then start.
-  const waitAndStart = (p, token, saved, isVideo) => {
+  // Wait for the player duration, then start the track from the beginning.
+  const waitAndStart = (p, token) => {
     const apply = (attempt = 0) => {
       if (token !== loadTokenRef.current) return;
+      if (attempt === 0) {
+        // Give the native player time to replace the old source first.
+        restoreTimerRef.current = setTimeout(() => apply(1), 250);
+        return;
+      }
       let dur = 0;
       try { dur = p.duration || 0; } catch {}
       if (dur > 0 || attempt >= 25) {
         try {
-          if (saved > 5 && dur > 0) {
-            const t = Math.min(saved, dur - 1);
-            if (isVideo) p.currentTime = t; else p.seekTo(t);
-          }
+          // Always start the new track from the beginning, never from the old position.
+          if (p === videoPlayer) p.currentTime = 0; else p.seekTo(0);
+          loadingSourceRef.current = false;
           if (autoplayRef.current) p.play();
           autoplayRef.current = true;
-        } catch {}
+        } catch {
+          loadingSourceRef.current = false;
+        }
         return;
       }
       restoreTimerRef.current = setTimeout(() => apply(attempt + 1), 150);
@@ -290,23 +275,30 @@ export function PlayerProvider({ children }) {
   useEffect(() => {
     const token = ++loadTokenRef.current;
     if (restoreTimerRef.current) { clearTimeout(restoreTimerRef.current); restoreTimerRef.current = null; }
+    // New track: clear the old position and duration until the new source is ready.
+    loadingSourceRef.current = true;
+    lastStatusRef.current = { playing: false, currentTime: 0, duration: 0, isBuffering: false };
+    setStatus({ playing: false, currentTime: 0, duration: 0, isBuffering: false });
     if (!current) {
+      loadingSourceRef.current = false;
       try { a0.pause(); a1.pause(); videoPlayer.pause(); } catch {}
       return;
     }
     if (current.kind === 'image') {
+      loadingSourceRef.current = false;
       try { a0.pause(); a1.pause(); videoPlayer.pause(); } catch {}
       setErrorMsg(null);
       return;
     }
     // Skip reload when crossfade or gapless already started this track.
-    if (swappedIdRef.current === current._id) return;
+    if (swappedIdRef.current === current._id) {
+      loadingSourceRef.current = false;
+      return;
+    }
 
     (async () => {
       try {
         setErrorMsg(null);
-        let saved = 0;
-        try { saved = Number(await AsyncStorage.getItem(posKey(current._id)) || 0); } catch {}
         if (token !== loadTokenRef.current) return;
 
         if (current.kind === 'video') {
@@ -317,7 +309,7 @@ export function PlayerProvider({ children }) {
           try {
             videoPlayer.metadata = { title: current.title, artist: metaFor(current).artist, artworkUrl: preview(current) };
           } catch {}
-          waitAndStart(videoPlayer, token, saved, true);
+          waitAndStart(videoPlayer, token);
         } else {
           // Audio track on expo-audio.
           try { videoPlayer.pause(); } catch {}
@@ -339,9 +331,10 @@ export function PlayerProvider({ children }) {
               showSeekForward: true, showSeekBackward: true, showNextTrack: true, showPreviousTrack: true
             });
           } catch {}
-          waitAndStart(active, token, saved, false);
+          waitAndStart(active, token);
         }
       } catch (e) {
+        loadingSourceRef.current = false;
         console.warn('player load failed', e);
         setErrorMsg('Cannot play this media right now.');
       }
@@ -430,6 +423,26 @@ export function PlayerProvider({ children }) {
     setCurrent(q[0]);
   };
 
+  // Play one item and put every song of the same kind (audio or video) in the queue.
+  const playKind = (item, fallbackList) => {
+    if (!item) return;
+    const base = fallbackList && fallbackList.length ? [...fallbackList] : [item];
+    playItem(item, base);
+    if (item.kind !== 'audio' && item.kind !== 'video') return;
+    apiFetch('/api/media', { params: { kind: item.kind } })
+      .then((all) => {
+        if (!Array.isArray(all) || !all.length) return;
+        if (S.current.current?._id !== item._id) return;
+        const at = all.findIndex((x) => x._id === item._id);
+        if (at === -1) return;
+        S.current.queue = all;
+        S.current.index = at;
+        setQueue(all);
+        setIndex(at);
+      })
+      .catch(() => {});
+  };
+
   // Crossfade from the active audio player to the other one.
   const crossfadeTo = (n, nextItem, cf) => {
     clearFade();
@@ -482,7 +495,6 @@ export function PlayerProvider({ children }) {
 
   const goTo = (n) => {
     if (n < 0 || n >= S.current.queue.length) return;
-    savePosNow();
     const nextItem = S.current.queue[n];
     const cur = S.current.current;
     const cf = S.current.crossfade || 0;
@@ -691,8 +703,7 @@ export function PlayerProvider({ children }) {
     }
   };
 
-  const stop = async () => {
-    await savePosNow();
+  const stop = () => {
     clearFade();
     try {
       a0.pause(); a1.pause(); videoPlayer.pause();
@@ -804,16 +815,16 @@ export function PlayerProvider({ children }) {
     currentTime: status?.currentTime ?? 0,
     duration: status?.duration ?? 0,
     buffering: status?.isBuffering ?? false,
-    volume, muted, rate, shuffle, repeat, captionsOn, crossfade, normalize, gapless,
+    volume, muted, rate, shuffle, repeat, crossfade, normalize, gapless,
     eqOn, eqBands, eqPreset,
     buffered, errorMsg, sleepEnd,
     setSleepTimer, downloads, downloading, downloadProgress, downloadTrack, removeDownloaded,
-    playItem, playAll, playNext, addToQueue, removeFromQueue,
+    playItem, playAll, playKind, playNext, addToQueue, removeFromQueue,
     loadIndex, pause, preloadNext, requestFullscreen, togglePip, toggleGapless,
     next, prev, togglePlay, seekTo, skip, retry,
     changeVolume, toggleMute, setRate, cycleRepeat, toggleShuffle,
-    setCaptionsOn, setCrossfade, setNormalize, setEqOn, setEqBand, setEqPreset, stop, savePosNow
-  }), [videoPlayer, queue, index, current, status, volume, muted, rate, shuffle, repeat, captionsOn, crossfade, normalize, gapless, eqOn, eqBands, eqPreset, buffered, errorMsg, sleepEnd, downloads, downloading, downloadProgress]);
+    setCrossfade, setNormalize, setEqOn, setEqBand, setEqPreset, stop
+  }), [videoPlayer, queue, index, current, status, volume, muted, rate, shuffle, repeat, crossfade, normalize, gapless, eqOn, eqBands, eqPreset, buffered, errorMsg, sleepEnd, downloads, downloading, downloadProgress]);
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;
 }

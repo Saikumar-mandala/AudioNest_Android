@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, FlatList, Image,
+  View, Text, TextInput, StyleSheet, ScrollView, FlatList, Image,
   BackHandler, Modal, Pressable, ActivityIndicator
 } from 'react-native';
 import { VideoView } from 'expo-video';
@@ -10,10 +10,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { usePlayer, formatTime } from '../context/PlayerContext';
 import { useAuth } from '../context/AuthContext';
 import Focusable from '../components/Focusable';
-import { POSTER_URL, CAPTIONS_URL } from '../config';
-import { getToken } from '../authStorage';
+import { POSTER_URL } from '../config';
 import { videoViewRef } from '../videoViewRef';
-import { parseVtt, cueAt } from '../utils/vtt';
 import { useLayout } from '../useLayout';
 import { colors, radius, cardShadow } from '../theme';
 
@@ -69,14 +67,9 @@ export default function PlayerScreen({ navigation }) {
   const { width, height, isWide } = useLayout();
   const current = p.current;
   const [showQueue, setShowQueue] = useState(false);
+  const [queueQuery, setQueueQuery] = useState('');
   const [showOptions, setShowOptions] = useState(false);
   const [bookmarked, setBookmarked] = useState(false);
-  const [tracks, setTracks] = useState([]);
-  const [activeSub, setActiveSub] = useState(null);
-  const [cues, setCues] = useState([]);
-  // External .vtt subtitles from the backend. expo-video cannot add an outside
-  // subtitle file, so the app draws the active caption over the video.
-  const captionsUrl = CAPTIONS_URL(current);
 
   // Hardware back: go back
   useEffect(() => {
@@ -88,16 +81,6 @@ export default function PlayerScreen({ navigation }) {
   }, [navigation]);
 
   useEffect(() => {
-    const update = () => {
-      try { setTracks(p.player?.availableSubtitleTracks || []); } catch { setTracks([]); }
-    };
-    update();
-    const sub = p.player?.addListener?.('availableSubtitleTracksChange', update);
-    return () => { try { sub?.remove(); } catch {} }
-  }, [p.player, current?._id]);
-
-  // Load and parse the external .vtt file for the current video.
-  useEffect(() => {
     let cancelled = false;
     setBookmarked(false);
     (async () => {
@@ -107,20 +90,8 @@ export default function PlayerScreen({ navigation }) {
         if (!cancelled && Array.isArray(saved) && current?._id && saved.includes(current._id)) setBookmarked(true);
       } catch {}
     })();
-    setCues([]);
-    if (!captionsUrl) return;
-    (async () => {
-      try {
-        let token = null;
-        try { token = await getToken(); } catch {}
-        const res = await fetch(captionsUrl, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
-        if (!res.ok) return;
-        const text = await res.text();
-        if (!cancelled) setCues(parseVtt(text));
-      } catch {}
-    })();
     return () => { cancelled = true; };
-  }, [captionsUrl, current?._id]);
+  }, [current?._id]);
 
   if (!current) {
     return (
@@ -136,10 +107,19 @@ export default function PlayerScreen({ navigation }) {
     );
   }
 
+  const queueTerm = queueQuery.trim().toLowerCase();
+  const queueRows = p.queue
+    .map((m, index) => ({ m, index }))
+    .filter(({ m }) =>
+      !queueTerm ||
+      [m.title, m.singer, m.album, m.hero, m.heroine, m.musicDirector]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(queueTerm))
+    );
+
   const isVideo = current.kind === 'video';
   const poster = POSTER_URL(current);
   const imageUri = poster || p.player?.source;
-  const activeCue = p.captionsOn ? cueAt(cues, p.currentTime) : null;
   const nextTrack = (() => {
     const q = p.queue;
     const i = p.index;
@@ -158,15 +138,9 @@ export default function PlayerScreen({ navigation }) {
       setBookmarked(!bookmarked);
     } catch {}
   };
-  // Video box, with the external caption line on top of it when captions are on.
   const videoBox = (
     <View style={styles.videoBox}>
       <VideoView ref={(r) => { videoViewRef.current = r; }} player={p.player} style={styles.video} contentFit="contain" nativeControls={false} />
-      {activeCue ? (
-        <View pointerEvents="none" style={styles.captionBox}>
-          <Text style={styles.captionText}>{activeCue.text}</Text>
-        </View>
-      ) : null}
     </View>
   );
   // On wide screens (TV, tablet landscape) the cover sits next to the controls.
@@ -251,20 +225,6 @@ export default function PlayerScreen({ navigation }) {
           <Icon name="fast-forward-10" size={20} color={colors.text} />
           <Text style={styles.pillText}>10s</Text>
         </Focusable>
-        <Focusable style={styles.pill} onPress={() => setShowQueue(true)}>
-          <Icon name="playlist-music" size={20} color={colors.text} />
-          <Text style={styles.pillText}>Queue</Text>
-          <View style={styles.pillBadge}><Text style={styles.pillBadgeText}>{p.queue.length}</Text></View>
-        </Focusable>
-        {captionsUrl ? (
-          <Focusable
-            style={[styles.pill, p.captionsOn && styles.pillActive]}
-            onPress={() => p.setCaptionsOn(!p.captionsOn)}
-          >
-            <Icon name="closed-caption" size={20} color={p.captionsOn ? colors.accent : colors.text} />
-            <Text style={[styles.pillText, p.captionsOn && styles.pillTextActive]}>Captions</Text>
-          </Focusable>
-        ) : null}
         <Focusable style={[styles.pill, bookmarked && styles.pillActive]} onPress={toggleBookmark}>
           <Ionicons name={bookmarked ? 'bookmark' : 'bookmark-outline'} size={20} color={bookmarked ? colors.accent : colors.text} />
           <Text style={[styles.pillText, bookmarked && styles.pillTextActive]}>Bookmark</Text>
@@ -324,9 +284,24 @@ export default function PlayerScreen({ navigation }) {
     <View style={styles.container}>
       {/* Top bar */}
       <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
-        <Focusable style={styles.topBtn} onPress={() => navigation.goBack()} hitSlop={10}>
-          <Ionicons name="chevron-down" size={26} color={colors.text} />
-        </Focusable>
+        <View style={styles.topLeft}>
+          <Focusable style={styles.topBtn} onPress={() => navigation.goBack()} hitSlop={10}>
+            <Ionicons name="chevron-down" size={26} color={colors.text} />
+          </Focusable>
+          <Focusable
+            style={styles.topBtn}
+            onPress={() => { setQueueQuery(''); setShowQueue(true); }}
+            hitSlop={10}
+            accessibilityLabel={`All songs (${p.queue.length})`}
+          >
+            <Icon name="playlist-music" size={26} color={colors.text} />
+            {p.queue.length > 0 ? (
+              <View style={styles.topBadge}>
+                <Text style={styles.topBadgeText}>{p.queue.length}</Text>
+              </View>
+            ) : null}
+          </Focusable>
+        </View>
         <Text style={styles.topTitle}>NOW PLAYING</Text>
         <Focusable style={styles.topBtn} onPress={() => setShowOptions(true)} hitSlop={10}>
           <Ionicons name="ellipsis-horizontal" size={24} color={colors.text} />
@@ -421,41 +396,6 @@ export default function PlayerScreen({ navigation }) {
                 </Focusable>
               </View>
 
-              <Text style={styles.optLabel}>Captions</Text>
-              <View style={styles.chips}>
-                <Focusable
-                  onPress={() => { try { p.player.subtitleTrack = null; } catch {} setActiveSub(null); p.setCaptionsOn(false); }}
-                  style={[styles.optChip, activeSub === null && !p.captionsOn && styles.optChipActive]}
-                >
-                  <Text style={[styles.optChipText, activeSub === null && !p.captionsOn && styles.optChipTextActive]}>Off</Text>
-                </Focusable>
-                {captionsUrl ? (
-                  <Focusable
-                    onPress={() => {
-                      const on = !p.captionsOn;
-                      p.setCaptionsOn(on);
-                      if (on) { try { p.player.subtitleTrack = null; } catch {} setActiveSub(null); }
-                    }}
-                    style={[styles.optChip, p.captionsOn && styles.optChipActive]}
-                  >
-                    <Text style={[styles.optChipText, p.captionsOn && styles.optChipTextActive]}>
-                      Subtitles (.vtt)
-                    </Text>
-                  </Focusable>
-                ) : null}
-                {tracks.map((t, i) => (
-                  <Focusable
-                    key={i}
-                    onPress={() => { p.setCaptionsOn(false); try { p.player.subtitleTrack = t; } catch {} setActiveSub(i); }}
-                    style={[styles.optChip, activeSub === i && styles.optChipActive]}
-                  >
-                    <Text style={[styles.optChipText, activeSub === i && styles.optChipTextActive]}>
-                      {t.language || t.label || t.name || `Track ${i + 1}`}
-                    </Text>
-                  </Focusable>
-                ))}
-              </View>
-
               <Focusable
                 style={styles.stopBtn}
                 onPress={() => { setShowOptions(false); p.stop(); navigation.goBack(); }}
@@ -469,31 +409,57 @@ export default function PlayerScreen({ navigation }) {
       </Modal>
 
       {/* Queue sheet */}
-      <Modal visible={showQueue} transparent animationType="slide" onRequestClose={() => setShowQueue(false)}>
+      <Modal visible={showQueue} transparent animationType="slide" onRequestClose={() => { setShowQueue(false); setQueueQuery(''); }}>
         <View style={styles.modalRoot}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={() => setShowQueue(false)} />
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => { setShowQueue(false); setQueueQuery(''); }} />
           <View style={[styles.sheet, styles.queueSheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
             <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
               <Text style={styles.sheetTitle}>Up next</Text>
               <Text style={styles.sheetCount}>{p.queue.length} tracks</Text>
-              <Focusable onPress={() => setShowQueue(false)} hitSlop={10} hasTVPreferredFocus>
+              <Focusable onPress={() => { setShowQueue(false); setQueueQuery(''); }} hitSlop={10} hasTVPreferredFocus>
                 <Ionicons name="close" size={22} color={colors.muted} />
               </Focusable>
             </View>
+            <View style={styles.queueSearchRow}>
+              <Icon name="magnify" size={18} color={colors.muted} />
+              <TextInput
+                style={styles.queueSearchInput}
+                value={queueQuery}
+                onChangeText={setQueueQuery}
+                placeholder="Search songs in queue"
+                placeholderTextColor={colors.muted}
+                autoCorrect={false}
+                autoCapitalize="none"
+                returnKeyType="search"
+                accessibilityLabel="Search songs in queue"
+              />
+              {queueQuery ? (
+                <Focusable onPress={() => setQueueQuery('')} hitSlop={8} accessibilityLabel="Clear search">
+                  <Ionicons name="close-circle" size={18} color={colors.muted} />
+                </Focusable>
+              ) : null}
+            </View>
             <FlatList
-              data={p.queue}
-              keyExtractor={(m, i) => String(m._id) + i}
+              data={queueRows}
+              keyExtractor={(row) => String(row.m._id) + row.index}
               showsVerticalScrollIndicator={false}
-              ListEmptyComponent={<Text style={styles.queueEmpty}>Queue is empty.</Text>}
-              renderItem={({ item, index }) => {
+              keyboardShouldPersistTaps="handled"
+              ListEmptyComponent={
+                <Text style={styles.queueEmpty}>
+                  {p.queue.length === 0 ? 'Queue is empty.' : 'No songs match your search.'}
+                </Text>
+              }
+              renderItem={({ item: row }) => {
+                const item = row.m;
+                const index = row.index;
                 const active = index === p.index;
                 const thumb = POSTER_URL(item);
                 return (
                   <View style={[styles.qItem, active && styles.qItemActive]}>
                     <Focusable
                       style={styles.qMain}
-                      onPress={() => { p.loadIndex(index, true); setShowQueue(false); }}
+                      onPress={() => { p.loadIndex(index, true); setShowQueue(false); setQueueQuery(''); }}
                     >
                       {thumb ? (
                         <Image source={{ uri: thumb }} style={styles.qThumb} />
@@ -524,9 +490,12 @@ export default function PlayerScreen({ navigation }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg },
-  topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingBottom: 6 },
+  topBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingBottom: 6 },
+  topLeft: { flexDirection: 'row', alignItems: 'center' },
   topBtn: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
-  topTitle: { color: colors.textDim, fontSize: 12, fontWeight: '700', letterSpacing: 2 },
+  topBadge: { position: 'absolute', top: 4, right: 3, minWidth: 17, height: 17, paddingHorizontal: 4, borderRadius: 9, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
+  topBadgeText: { color: '#fff', fontSize: 10, fontWeight: '800' },
+  topTitle: { flex: 1, textAlign: 'center', color: colors.textDim, fontSize: 12, fontWeight: '700', letterSpacing: 2 },
   content: { paddingHorizontal: 24, paddingTop: 10 },
   contentWide: { paddingHorizontal: 36, paddingTop: 18, maxWidth: 1440, width: '100%', alignSelf: 'center' },
   wideRow: { flexDirection: 'row', alignItems: 'center', gap: 40 },
@@ -545,11 +514,6 @@ const styles = StyleSheet.create({
   coverImg: { width: '100%', height: '100%' },
   videoBox: { width: '100%', alignSelf: 'center', aspectRatio: 16 / 9, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: '#000' },
   video: { width: '100%', height: '100%' },
-  captionBox: { position: 'absolute', left: 12, right: 12, bottom: 12, alignItems: 'center' },
-  captionText: {
-    color: '#fff', fontSize: 16, lineHeight: 22, fontWeight: '600', textAlign: 'center',
-    backgroundColor: 'rgba(0,0,0,0.72)', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6, overflow: 'hidden'
-  },
 
   metaRow: { flexDirection: 'row', alignItems: 'flex-start', marginTop: 28 },
   metaRowWide: { marginTop: 0 },
@@ -638,5 +602,11 @@ const styles = StyleSheet.create({
   qTextActive: { color: colors.accent },
   qSub: { color: colors.muted, fontSize: 12, marginTop: 2 },
   qRemove: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', marginLeft: 4 },
+  queueSearchRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.border,
+    borderRadius: radius.md, paddingHorizontal: 12, marginTop: 8, marginBottom: 6
+  },
+  queueSearchInput: { flex: 1, color: colors.text, fontSize: 14, paddingVertical: 9 },
   queueEmpty: { color: colors.muted, textAlign: 'center', paddingVertical: 24 }
 });

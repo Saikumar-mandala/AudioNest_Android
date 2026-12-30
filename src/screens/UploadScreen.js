@@ -19,7 +19,6 @@ export default function UploadScreen({ navigation }) {
   const { isAdmin } = useAuth();
   const [files, setFiles] = useState([]);
   const [poster, setPoster] = useState(null);
-  const [captions, setCaptions] = useState(null);
   const [posterFrom, setPosterFrom] = useState('');
   const [folderId, setFolderId] = useState('');
   const [newFolderName, setNewFolderName] = useState('');
@@ -93,15 +92,8 @@ export default function UploadScreen({ navigation }) {
     if (a) { setPoster(a); setPosterFrom(''); }
   };
 
-  const pickCaptions = async () => {
-    const res = await DocumentPicker.getDocumentAsync({ type: ['text/vtt', 'application/x-subrip', '*/*'] });
-    if (res.canceled) return;
-    const a = res.assets?.[0];
-    if (a) setCaptions(a);
-  };
-
   const resetForm = () => {
-    setFiles([]); setPoster(null); setPosterFrom(''); setCaptions(null);
+    setFiles([]); setPoster(null); setPosterFrom('');
     setFolderId(''); setNewFolderName('');
     setTitle(''); setSinger(''); setHero(''); setHeroine(''); setAlbum('');
     setComposer(''); setYear(''); setLanguageCategory(''); setLanguageOther(''); setTags('');
@@ -133,7 +125,6 @@ export default function UploadScreen({ navigation }) {
           else if (folderId) form.append('folderId', folderId);
           if (poster) form.append('poster', { uri: poster.uri, name: poster.fileName || 'poster.jpg', type: poster.mimeType || 'image/jpeg' });
           else if (posterFrom) form.append('posterFrom', posterFrom);
-          if (captions) form.append('captions', { uri: captions.uri, name: captions.name, type: captions.mimeType || 'text/vtt' });
           // In bulk mode each file uses its own name as the title.
           if (files.length === 1 && title) form.append('title', title);
           if (singer) form.append('singer', singer);
@@ -206,10 +197,6 @@ export default function UploadScreen({ navigation }) {
         <Focusable style={[styles.pickSmall, (poster || posterFrom) && styles.pickBtnActive]} onPress={pickPoster}>
           <Ionicons name="image-outline" size={18} color={poster ? colors.success : colors.textDim} />
           <Text style={styles.pickSmallText} numberOfLines={1}>{poster ? 'Poster selected' : posterFrom ? 'Using existing poster' : 'Pick poster'}</Text>
-        </Focusable>
-        <Focusable style={[styles.pickSmall, captions && styles.pickBtnActive]} onPress={pickCaptions}>
-          <Ionicons name="document-text-outline" size={18} color={captions ? colors.success : colors.textDim} />
-          <Text style={styles.pickSmallText} numberOfLines={1}>{captions ? 'Captions selected' : 'Pick captions (.vtt)'}</Text>
         </Focusable>
       </View>
       {previewUri ? <Image source={{ uri: previewUri }} style={styles.posterPreview} /> : null}

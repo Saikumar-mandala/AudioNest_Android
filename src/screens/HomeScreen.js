@@ -117,7 +117,7 @@ export default function HomeScreen({ navigation }) {
   const hasFilters = q || kind || folder || album || singer || tag || year || composer;
 
   const play = (m) => {
-    player.playItem(m, items);
+    player.playKind(m);
     navigation.navigate('Player');
   };
 

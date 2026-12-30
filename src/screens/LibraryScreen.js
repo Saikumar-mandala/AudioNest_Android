@@ -251,7 +251,7 @@ export default function LibraryScreen({ navigation, route }) {
     ]);
   };
 
-  const play = (m, list) => { player.playItem(m, list || [m]); navigation.navigate('Player'); };
+  const play = (m, list) => { player.playKind(m, list); navigation.navigate('Player'); };
   const showQueueMenu = (m) => {
     Alert.alert(m.title || 'Item', 'Queue actions', [
       { text: 'Play next', onPress: () => player.playNext(m) },
