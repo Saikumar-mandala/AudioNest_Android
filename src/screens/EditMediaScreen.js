@@ -90,7 +90,9 @@ export default function EditMediaScreen({ route, navigation }) {
           if (k === 'tags') fd.append('tags', Array.isArray(v) ? v.join(',') : '');
           else fd.append(k, v === undefined || v === null ? '' : String(v));
         }
-        fd.append('poster', { uri: posterFile.uri, name: posterFile.fileName || 'poster.jpg', type: posterFile.mimeType || 'image/jpeg' });
+        const posterBase = (title || item?.title || 'poster').replace(/[^\w.-]+/g, '_');
+        const posterExt = (posterFile.mimeType || 'image/jpeg').split('/')[1] || 'jpg';
+        fd.append('poster', { uri: posterFile.uri, name: posterFile.fileName || `${posterBase}.${posterExt}`, type: posterFile.mimeType || 'image/jpeg' });
         body = fd;
       } else if (removePoster) {
         body = { ...fields, posterFrom: '' };

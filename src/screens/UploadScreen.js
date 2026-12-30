@@ -123,7 +123,9 @@ export default function UploadScreen({ navigation }) {
           form.append('file', { uri: f.uri, name: f.name, type: f.mimeType || 'application/octet-stream' });
           if (folderId === '__new__') form.append('newFolderName', newFolderName.trim());
           else if (folderId) form.append('folderId', folderId);
-          if (poster) form.append('poster', { uri: poster.uri, name: poster.fileName || 'poster.jpg', type: poster.mimeType || 'image/jpeg' });
+          const posterBase = (files.length === 1 && files[0]?.name) ? files[0].name.replace(/\.[^.]+$/, '') : 'poster';
+          const posterExt = (poster.mimeType || 'image/jpeg').split('/')[1] || 'jpg';
+          if (poster) form.append('poster', { uri: poster.uri, name: poster.fileName || `${posterBase}.${posterExt}`, type: poster.mimeType || 'image/jpeg' });
           else if (posterFrom) form.append('posterFrom', posterFrom);
           // In bulk mode each file uses its own name as the title.
           if (files.length === 1 && title) form.append('title', title);
