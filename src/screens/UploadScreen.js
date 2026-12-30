@@ -7,7 +7,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../api';
 import { API_BASE, POSTER_URL } from '../config';
-import { getToken } from '../authStorage';
+import { getToken, clearAuth } from '../authStorage';
 import Focusable from '../components/Focusable';
 import Select from '../components/Select';
 import { colors, radius } from '../theme';
@@ -101,6 +101,27 @@ export default function UploadScreen({ navigation }) {
     setProgress(null);
   };
 
+  const uploadOne = (form, token, onProgress) => new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API_BASE}/api/media/upload`);
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && typeof onProgress === 'function') onProgress(e.loaded, e.total);
+    };
+    xhr.onload = () => {
+      let data = null;
+      try { data = JSON.parse(xhr.responseText); } catch {}
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+      else {
+        const err = new Error(data?.error || `Request failed (${xhr.status})`);
+        err.status = xhr.status;
+        reject(err);
+      }
+    };
+    xhr.onerror = () => reject(new Error('Network error'));
+    xhr.send(form);
+  });
+
   const submit = async () => {
     if (!files.length) { setError('Pick at least one file first'); return; }
     if (folderId === '__new__' && !newFolderName.trim()) { setError('Type a name for the new folder'); return; }
@@ -108,25 +129,34 @@ export default function UploadScreen({ navigation }) {
     setError(null);
     setSuccess(null);
     setFileStatuses(files.map(() => 'pending'));
-    setProgress({ current: 0, total: files.length, name: files[0]?.name || '' });
+    const totalBytes = files.reduce((s, f) => s + (f.size || 0), 0) || 1;
+    setProgress({ current: 0, total: files.length, name: files[0]?.name || '', loaded: 0, totalBytes });
     const token = await getToken();
     const uploadedTitles = [];
     const failed = [];
+    let completedBytes = 0;
+    let posterSourceId = null;
     try {
       // Upload one by one so each file has its own result and errors are clear.
       for (let i = 0; i < files.length; i++) {
         const f = files[i];
-        setProgress({ current: i + 1, total: files.length, name: f.name });
+        setProgress({ current: i + 1, total: files.length, name: f.name, loaded: completedBytes, totalBytes });
         setFileStatuses((prev) => prev.map((s, idx) => (idx === i ? 'uploading' : s)));
-        try {
+
+        const buildForm = () => {
           const form = new FormData();
           form.append('file', { uri: f.uri, name: f.name, type: f.mimeType || 'application/octet-stream' });
           if (folderId === '__new__') form.append('newFolderName', newFolderName.trim());
           else if (folderId) form.append('folderId', folderId);
-          const posterBase = (files.length === 1 && files[0]?.name) ? files[0].name.replace(/\.[^.]+$/, '') : 'poster';
-          const posterExt = (poster.mimeType || 'image/jpeg').split('/')[1] || 'jpg';
-          if (poster) form.append('poster', { uri: poster.uri, name: poster.fileName || `${posterBase}.${posterExt}`, type: poster.mimeType || 'image/jpeg' });
-          else if (posterFrom) form.append('posterFrom', posterFrom);
+          if (poster && i === 0) {
+            const posterBase = (files.length === 1 && files[0]?.name) ? files[0].name.replace(/\.[^.]+$/, '') : 'poster';
+            const posterExt = (poster.mimeType || 'image/jpeg').split('/')[1] || 'jpg';
+            form.append('poster', { uri: poster.uri, name: poster.fileName || `${posterBase}.${posterExt}`, type: poster.mimeType || 'image/jpeg' });
+          } else if (poster && posterSourceId) {
+            form.append('posterFrom', posterSourceId);
+          } else if (!poster && posterFrom) {
+            form.append('posterFrom', posterFrom);
+          }
           // In bulk mode each file uses its own name as the title.
           if (files.length === 1 && title) form.append('title', title);
           if (singer) form.append('singer', singer);
@@ -138,19 +168,35 @@ export default function UploadScreen({ navigation }) {
           const langValue = languageCategory === 'Other' ? languageOther.trim() : languageCategory;
           if (langValue) form.append('languageCategory', langValue);
           if (tags) tags.split(',').map((t) => t.trim()).filter(Boolean).forEach((t) => form.append('tags', t));
+          return form;
+        };
 
-          const res = await fetch(`${API_BASE}/api/media/upload`, {
-            method: 'POST',
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
-            body: form
-          });
-          const data = await res.json().catch(() => null);
-          if (!res.ok) throw new Error(data?.error || 'Upload failed');
-          uploadedTitles.push(data?.title || f.name);
-          setFileStatuses((prev) => prev.map((s, idx) => (idx === i ? 'done' : s)));
-        } catch (itemErr) {
-          failed.push(`${f.name}: ${itemErr.message || 'Upload failed'}`);
-          setFileStatuses((prev) => prev.map((s, idx) => (idx === i ? 'failed' : s)));
+        let done = false;
+        let attempt = 0;
+        while (!done && attempt < 2) {
+          attempt++;
+          try {
+            const data = await uploadOne(buildForm(), token, (loaded) => {
+              const pctBytes = completedBytes + loaded;
+              setProgress({ current: i + 1, total: files.length, name: f.name, loaded: pctBytes, totalBytes });
+            });
+            uploadedTitles.push(data?.title || f.name);
+            if (data?._id && (poster || posterFrom)) posterSourceId = data._id;
+            completedBytes += f.size || 0;
+            setFileStatuses((prev) => prev.map((s, idx) => (idx === i ? 'done' : s)));
+            done = true;
+          } catch (itemErr) {
+            if (itemErr.status === 401) {
+              try { await clearAuth(); } catch {}
+              throw itemErr;
+            }
+            if (attempt >= 2) {
+              failed.push(`${f.name}: ${itemErr.message || 'Upload failed'}`);
+              completedBytes += f.size || 0;
+              setFileStatuses((prev) => prev.map((s, idx) => (idx === i ? 'failed' : s)));
+              done = true;
+            }
+          }
         }
       }
       if (failed.length) setError(`${failed.length} file(s) failed:\n${failed.join('\n')}`);
@@ -266,10 +312,10 @@ export default function UploadScreen({ navigation }) {
       {loading && progress ? (
         <View style={styles.progressWrap}>
           <View style={styles.progressTrack}>
-            <View style={[styles.progressFill, { width: `${Math.round((progress.current / progress.total) * 100)}%` }]} />
+            <View style={[styles.progressFill, { width: `${Math.round(((progress.loaded || 0) / (progress.totalBytes || 1)) * 100)}%` }]} />
           </View>
           <Text style={styles.progressText}>
-            Uploading {progress.current} of {progress.total}: {progress.name}
+            Uploading {progress.current} of {progress.total}: {progress.name} ({((progress.loaded || 0) / 1024 / 1024).toFixed(1)} / {((progress.totalBytes || 0) / 1024 / 1024).toFixed(1)} MB)
           </Text>
           <View style={styles.statusList}>
             {files.map((f, i) => (
