@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../context/AuthContext';
+import { usePlayer } from '../context/PlayerContext';
 import { apiFetch } from '../api';
 import { POSTER_URL } from '../config';
 import Focusable from '../components/Focusable';
@@ -15,6 +16,7 @@ const LANGS = ['English', 'Hindi', 'Telugu', 'Tamil', 'Kannada', 'Malayalam', 'G
 export default function EditMediaScreen({ route, navigation }) {
   const insets = useSafeAreaInsets();
   const { isAdmin } = useAuth();
+  const player = usePlayer();
   const mediaId = route?.params?.id;
   const passedItem = route?.params?.item;
   const [item, setItem] = useState(passedItem || null);
@@ -97,7 +99,9 @@ export default function EditMediaScreen({ route, navigation }) {
       } else if (removePoster) {
         body = { ...fields, posterFrom: '' };
       }
-      await apiFetch(`/api/media/${mediaId}`, { method: 'PATCH', body });
+      const updated = await apiFetch(`/api/media/${mediaId}`, { method: 'PATCH', body });
+      // Update the player and queue at once so a new poster shows without a reload.
+      if (updated?._id) player.updateMediaItem?.(updated);
       navigation.goBack();
     } catch (e) {
       setError(e.message);

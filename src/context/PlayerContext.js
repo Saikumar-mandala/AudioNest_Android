@@ -808,6 +808,14 @@ export function PlayerProvider({ children }) {
     return () => { try { sub?.remove(); } catch {}; try { subErr?.remove(); } catch {} };
   }, [videoPlayer]);
 
+  // Apply edited media details (title, poster, etc.) to the current track and queue.
+  const updateMediaItem = (updated) => {
+    if (!updated?._id) return;
+    const patch = (m) => (m && String(m._id) === String(updated._id) ? { ...m, ...updated } : m);
+    setQueue((q) => q.map(patch));
+    setCurrent((c) => patch(c));
+  };
+
   const setSleepTimer = (minutes) => {
     if (sleepTimerRef.current) { clearTimeout(sleepTimerRef.current); sleepTimerRef.current = null; }
     const m = Number(minutes) || 0;
@@ -842,7 +850,7 @@ export function PlayerProvider({ children }) {
     loadIndex, pause, preloadNext, requestFullscreen, togglePip, toggleGapless,
     next, prev, togglePlay, seekTo, skip, retry,
     changeVolume, toggleMute, setRate, cycleRepeat, toggleShuffle,
-    setCrossfade, setNormalize, setEqOn, setEqBand, setEqPreset, stop
+    setCrossfade, setNormalize, setEqOn, setEqBand, setEqPreset, updateMediaItem, stop
   }), [videoPlayer, queue, index, current, status, volume, muted, rate, shuffle, repeat, crossfade, normalize, gapless, showControls, showEqualizer, eqOn, eqBands, eqPreset, buffered, errorMsg, sleepEnd, downloads, downloading, downloadProgress]);
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;
