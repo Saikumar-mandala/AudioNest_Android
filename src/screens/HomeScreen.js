@@ -12,6 +12,7 @@ import MediaCard from '../components/MediaCard';
 import Select from '../components/Select';
 import Focusable from '../components/Focusable';
 import { useLayout } from '../useLayout';
+import { useTvFocused } from '../useTvFocus';
 import { colors, radius } from '../theme';
 
 const KINDS = [
@@ -24,6 +25,7 @@ const SORTS = [
   { value: 'newest', label: 'Newest first' },
   { value: 'oldest', label: 'Oldest first' },
   { value: 'title', label: 'Title A-Z' },
+  { value: 'title_desc', label: 'Title Z-A' },
   { value: 'plays', label: 'Most played' },
   { value: 'plays_asc', label: 'Least played' },
   { value: 'rating_desc', label: 'Top rated' },
@@ -38,7 +40,11 @@ export default function HomeScreen({ navigation }) {
   const player = usePlayer();
   const insets = useSafeAreaInsets();
   const { columns, contentWidth, isTV } = useLayout();
+  const tvFocused = useTvFocused();
   const gap = 14;
+  // Nudge the first result card when a search finishes, so a TV remote can
+  // move from the search box to the result and press OK to play it.
+  const [resultFocus, setResultFocus] = useState(0);
   const cardWidth = (contentWidth - 32 - (columns - 1) * gap) / columns;
   const [items, setItems] = useState([]);
   const [folders, setFolders] = useState([]);
@@ -83,6 +89,7 @@ export default function HomeScreen({ navigation }) {
       setItems(list);
       setSelectedIds((prev) => prev.filter((id) => list.some((m) => m._id === id)));
       setFolders(Array.isArray(fl) ? fl : []);
+      if (isTV && q.trim() && list.length) setResultFocus((v) => v + 1);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -184,11 +191,12 @@ export default function HomeScreen({ navigation }) {
     return <View style={styles.center}><ActivityIndicator color={colors.accent} /></View>;
   }
 
-  const chip = (key, label, icon, active, onPress, activeStyle) => (
+  const chip = (key, label, icon, active, onPress, activeStyle, preferredFocus = false) => (
     <Focusable
       key={key}
       style={[styles.chip, active && (activeStyle || styles.chipActive)]}
       onPress={onPress}
+      hasTVPreferredFocus={preferredFocus}
     >
       {icon ? <Ionicons name={icon} size={14} color={active ? '#fff' : colors.textDim} /> : null}
       <Text style={[styles.chipText, active && styles.chipTextActive]}>{label}</Text>
@@ -237,7 +245,7 @@ export default function HomeScreen({ navigation }) {
       </View>
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-        {KINDS.map((k) => chip(k.value || 'all', k.label, k.icon, kind === k.value, () => setKind(k.value)))}
+        {KINDS.map((k) => chip(k.value || 'all', k.label, k.icon, kind === k.value, () => setKind(k.value), undefined, tvFocused && items.length === 0 && k.value === ''))}
         {chip('filters', showFilters ? 'Filters on' : 'Filters', 'options-outline', showFilters, () => setShowFilters((v) => !v), styles.chipSoftActive)}
         {hasFilters ? chip('clear', 'Clear', 'close-outline', false, clearFilters) : null}
         {isAdmin ? chip('upload', 'Upload', 'cloud-upload-outline', false, () => navigation.navigate('Upload')) : null}
@@ -283,10 +291,14 @@ export default function HomeScreen({ navigation }) {
         key={`grid-${columns}`}
         data={items}
         keyExtractor={(m) => String(m._id)}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         renderItem={({ item, index }) => (
           <MediaCard
+            key={index === 0 && resultFocus ? `first-${resultFocus}` : undefined}
             item={item}
-            hasPreferredFocus={isTV && index === 0}
+            hasPreferredFocus={tvFocused && index === 0}
+            isTV={isTV}
             width={cardWidth}
             selectable={selectionMode}
             selected={selectedIds.includes(item._id)}

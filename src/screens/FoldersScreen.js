@@ -5,11 +5,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../api';
 import Focusable from '../components/Focusable';
+import { useTvFocused } from '../useTvFocus';
 import { colors, radius } from '../theme';
 
 export default function FoldersScreen() {
   const insets = useSafeAreaInsets();
   const { isAdmin } = useAuth();
+  const tvFocused = useTvFocused();
   const [folders, setFolders] = useState([]);
   const [name, setName] = useState('');
   const [loading, setLoading] = useState(false);
@@ -78,7 +80,7 @@ export default function FoldersScreen() {
           <Ionicons name="folder-outline" size={18} color={colors.muted} />
           <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="New folder name" placeholderTextColor={colors.muted} />
         </View>
-        <Focusable style={styles.btn} onPress={create} disabled={loading} activeOpacity={0.85}>
+        <Focusable style={styles.btn} onPress={create} disabled={loading} activeOpacity={0.85} hasTVPreferredFocus={tvFocused}>
           {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.btnText}>Create</Text>}
         </Focusable>
       </View>

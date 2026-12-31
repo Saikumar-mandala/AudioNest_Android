@@ -126,18 +126,20 @@ export default function EqualizerPanel() {
           <View key={label} style={styles.bandRow}>
             <Text style={styles.bandLabel}>{label}</Text>
             <Focusable
-              style={styles.stepBtn}
-              onPress={() => p.setEqBand(i, v - 1)}
-              disabled={!available || v <= EQ_MIN_DB}
+              style={[styles.stepBtn, (!available || v <= EQ_MIN_DB) && styles.disabled]}
+              onPress={() => p.setEqBand(i, Math.max(EQ_MIN_DB, v - 1))}
+              disabled={!available}
+              focusStyle={styles.stepFocus}
               hitSlop={6}
             >
               <Icon name="minus" size={18} color={colors.text} />
             </Focusable>
             <BandSlider value={v} onChange={(db) => p.setEqBand(i, db)} active={p.eqOn} disabled={!available} />
             <Focusable
-              style={styles.stepBtn}
-              onPress={() => p.setEqBand(i, v + 1)}
-              disabled={!available || v >= EQ_MAX_DB}
+              style={[styles.stepBtn, (!available || v >= EQ_MAX_DB) && styles.disabled]}
+              onPress={() => p.setEqBand(i, Math.min(EQ_MAX_DB, v + 1))}
+              disabled={!available}
+              focusStyle={styles.stepFocus}
               hitSlop={6}
             >
               <Icon name="plus" size={18} color={colors.text} />
@@ -187,6 +189,7 @@ const styles = StyleSheet.create({
     width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center',
     backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.border
   },
+  stepFocus: { borderWidth: 2, borderColor: colors.accent },
   sliderHit: { flex: 1, height: 32, justifyContent: 'center' },
   track: { height: 5, borderRadius: 3, backgroundColor: colors.surface3, overflow: 'hidden' },
   fill: { position: 'absolute', top: 0, bottom: 0, borderRadius: 3 },

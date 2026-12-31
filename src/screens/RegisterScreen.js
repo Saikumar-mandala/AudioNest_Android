@@ -3,6 +3,7 @@ import { View, Text, TextInput, StyleSheet, ActivityIndicator, KeyboardAvoidingV
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
 import Focusable from '../components/Focusable';
+import { useTvFocused } from '../useTvFocus';
 import { colors, radius } from '../theme';
 
 export default function RegisterScreen({ navigation }) {
@@ -11,6 +12,7 @@ export default function RegisterScreen({ navigation }) {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const tvFocused = useTvFocused();
 
   const submit = async () => {
     const mail = email.trim();
@@ -63,7 +65,7 @@ export default function RegisterScreen({ navigation }) {
 
         {error && <Text style={styles.err}>{error}</Text>}
 
-        <Focusable style={styles.btn} onPress={submit} disabled={loading} activeOpacity={0.85}>
+        <Focusable style={styles.btn} onPress={submit} disabled={loading} activeOpacity={0.85} hasTVPreferredFocus={tvFocused}>
           {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.btnText}>Sign up</Text>}
         </Focusable>
         <Focusable onPress={() => navigation.navigate('Login')} style={styles.link}>

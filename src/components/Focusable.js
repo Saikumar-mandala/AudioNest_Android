@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { Pressable, StyleSheet } from 'react-native';
+import { Pressable, StyleSheet, Platform } from 'react-native';
 import { colors } from '../theme';
 
 // Drop-in replacement for TouchableOpacity that shows a clear focus ring
@@ -17,6 +17,7 @@ export default function Focusable({
   disabled,
   activeOpacity, // accepted for compatibility with TouchableOpacity, not used
   hasTVPreferredFocus,
+  accessible,
   ...rest
 }) {
   const [focused, setFocused] = useState(false);
@@ -38,8 +39,12 @@ export default function Focusable({
       onPress={onPress}
       onFocus={handleFocus}
       onBlur={handleBlur}
+      // Pressable sets accessible=true by default, and on Android that also
+      // makes disabled controls focusable with a TV remote. Turn it off while
+      // disabled so the remote skips the control.
+      accessible={disabled ? false : accessible}
       focusable={!disabled}
-      hasTVPreferredFocus={hasTVPreferredFocus}
+      hasTVPreferredFocus={Platform.isTV && hasTVPreferredFocus ? true : undefined}
       style={(state) => [
         typeof style === 'function' ? style(state) : style,
         state.pressed && styles.pressed,

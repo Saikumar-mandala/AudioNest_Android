@@ -13,6 +13,7 @@ import Focusable from '../components/Focusable';
 import { POSTER_URL } from '../config';
 import { videoViewRef } from '../videoViewRef';
 import { useLayout } from '../useLayout';
+import { useTvFocused } from '../useTvFocus';
 import { colors, radius, cardShadow } from '../theme';
 
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
@@ -65,6 +66,7 @@ export default function PlayerScreen({ navigation }) {
   const { isAdmin } = useAuth();
   const insets = useSafeAreaInsets();
   const { width, height, isWide } = useLayout();
+  const tvFocused = useTvFocused();
   const current = p.current;
   const [showQueue, setShowQueue] = useState(false);
   const [queueQuery, setQueueQuery] = useState('');
@@ -96,7 +98,7 @@ export default function PlayerScreen({ navigation }) {
   if (!current) {
     return (
       <View style={[styles.emptyWrap, { paddingTop: insets.top }]}>
-        <Focusable style={styles.topBtn} onPress={() => navigation.goBack()}>
+        <Focusable style={styles.topBtn} onPress={() => navigation.goBack()} hasTVPreferredFocus={tvFocused}>
           <Ionicons name="chevron-down" size={26} color={colors.text} />
         </Focusable>
         <View style={styles.emptyBody}>
@@ -124,6 +126,8 @@ export default function PlayerScreen({ navigation }) {
     const q = p.queue;
     const i = p.index;
     if (!Array.isArray(q) || q.length === 0) return null;
+    // In shuffle mode the next track is random, so do not show a wrong title.
+    if (p.shuffle && q.length > 1) return null;
     if (i + 1 < q.length) return q[i + 1];
     if (p.repeat === 'all') return q[0];
     return null;
@@ -138,22 +142,25 @@ export default function PlayerScreen({ navigation }) {
       setBookmarked(!bookmarked);
     } catch {}
   };
+  // Video always uses the full screen width, like a standard video player.
+  // Screen size and wide layout logic only apply to audio.
+  const useWide = isWide && !isVideo;
   const videoBox = (
     <View style={styles.videoBox}>
       <VideoView ref={(r) => { videoViewRef.current = r; }} player={p.player} style={styles.video} contentFit="contain" nativeControls={false} />
     </View>
   );
   // On wide screens (TV, tablet landscape) the cover sits next to the controls.
-  const artSize = isWide
+  const artSize = useWide
     ? Math.max(200, Math.min(width * 0.34, height - 180, 430))
     : Math.min(width - 72, 340);
 
   const info = (
-    <View style={isWide ? styles.wideInfo : null}>
+    <View style={useWide ? styles.wideInfo : null}>
       {/* Track info */}
-      <View style={[styles.metaRow, isWide && styles.metaRowWide]}>
+      <View style={[styles.metaRow, useWide && styles.metaRowWide]}>
         <View style={{ flex: 1 }}>
-          <Text style={[styles.title, isWide && styles.titleWide]} numberOfLines={2}>{current.title}</Text>
+          <Text style={[styles.title, useWide && styles.titleWide]} numberOfLines={2}>{current.title}</Text>
           <Text style={styles.artist} numberOfLines={1}>
             {current.singer || current.album || 'Unknown artist'}
           </Text>
@@ -170,6 +177,8 @@ export default function PlayerScreen({ navigation }) {
           ) : null}
           {nextTrack ? (
             <Text style={styles.nextUp} numberOfLines={1}>Up next: {nextTrack.title}</Text>
+          ) : p.shuffle && p.queue.length > 1 ? (
+            <Text style={styles.nextUp} numberOfLines={1}>Shuffle is on</Text>
           ) : null}
         </View>
         {isAdmin ? (
@@ -192,15 +201,17 @@ export default function PlayerScreen({ navigation }) {
         </View>
       </View>
 
-      {/* Primary controls */}
-      <View style={[styles.controls, isWide && styles.controlsWide]}>
+      {/* Primary controls and quick actions can be hidden from Settings. */}
+      {p.showControls ? (
+        <>
+      <View style={[styles.controls, useWide && styles.controlsWide]}>
         <Focusable onPress={p.toggleShuffle} style={[styles.sideBtn, p.shuffle && styles.sideBtnActive]}>
           <Icon name="shuffle" size={22} color={p.shuffle ? colors.accent : colors.textDim} />
         </Focusable>
         <Focusable onPress={p.prev} style={styles.skipBtn}>
           <Icon name="skip-previous" size={36} color={colors.text} />
         </Focusable>
-        <Focusable onPress={p.togglePlay} style={styles.playBtn} hasTVPreferredFocus>
+        <Focusable onPress={p.togglePlay} style={styles.playBtn} hasTVPreferredFocus={tvFocused}>
           <Icon name={p.playing ? 'pause' : 'play'} size={38} color="#fff" style={{ marginLeft: p.playing ? 0 : 3 }} />
         </Focusable>
         <Focusable onPress={p.next} style={styles.skipBtn}>
@@ -229,13 +240,15 @@ export default function PlayerScreen({ navigation }) {
           <Ionicons name={bookmarked ? 'bookmark' : 'bookmark-outline'} size={20} color={bookmarked ? colors.accent : colors.text} />
           <Text style={[styles.pillText, bookmarked && styles.pillTextActive]}>Bookmark</Text>
         </Focusable>
-        <Focusable
-          style={[styles.pill, p.eqOn && styles.pillActive]}
-          onPress={() => navigation.navigate('Settings')}
-        >
-          <Icon name="tune-vertical" size={20} color={p.eqOn ? colors.accent : colors.text} />
-          <Text style={[styles.pillText, p.eqOn && styles.pillTextActive]}>Equalizer</Text>
-        </Focusable>
+        {p.showEqualizer ? (
+          <Focusable
+            style={[styles.pill, p.eqOn && styles.pillActive]}
+            onPress={() => navigation.navigate('Settings')}
+          >
+            <Icon name="tune-vertical" size={20} color={p.eqOn ? colors.accent : colors.text} />
+            <Text style={[styles.pillText, p.eqOn && styles.pillTextActive]}>Equalizer</Text>
+          </Focusable>
+        ) : null}
         {isVideo ? (
           <>
             <Focusable style={styles.pill} onPress={p.requestFullscreen}>
@@ -261,6 +274,8 @@ export default function PlayerScreen({ navigation }) {
           </Focusable>
         ) : null}
       </View>
+        </>
+      ) : null}
 
       {p.errorMsg ? (
         <View style={styles.errorRow}>
@@ -310,41 +325,42 @@ export default function PlayerScreen({ navigation }) {
 
       <ScrollView
         contentContainerStyle={[
-          styles.content,
-          isWide && styles.contentWide,
+          isVideo ? styles.videoContent : styles.content,
+          useWide && styles.contentWide,
           { paddingBottom: Math.max(insets.bottom, 16) + 12 }
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {isWide ? (
+        {isVideo ? (
+          <>
+            {videoBox}
+            <View style={styles.videoInfo}>{info}</View>
+          </>
+        ) : useWide ? (
           <View style={styles.wideRow}>
-            {/* Artwork / video */}
+            {/* Artwork */}
             <View style={styles.wideArt}>
-              {isVideo ? videoBox : (
-                <View style={[styles.cover, { width: artSize, height: artSize }]}>
-                  {imageUri ? (
-                    <Image source={{ uri: imageUri }} style={styles.coverImg} resizeMode="cover" />
-                  ) : (
-                    <Icon name="music-note" size={80} color={colors.muted} />
-                  )}
-                </View>
-              )}
+              <View style={[styles.cover, { width: artSize, height: artSize }]}>
+                {imageUri ? (
+                  <Image source={{ uri: imageUri }} style={styles.coverImg} resizeMode="cover" />
+                ) : (
+                  <Icon name="music-note" size={80} color={colors.muted} />
+                )}
+              </View>
             </View>
             {info}
           </View>
         ) : (
           <>
-            {/* Artwork / video */}
+            {/* Artwork */}
             <View style={styles.artWrap}>
-              {isVideo ? videoBox : (
-                <View style={[styles.cover, { width: artSize, height: artSize }]}>
-                  {imageUri ? (
-                    <Image source={{ uri: imageUri }} style={styles.coverImg} resizeMode="cover" />
-                  ) : (
-                    <Icon name="music-note" size={80} color={colors.muted} />
-                  )}
-                </View>
-              )}
+              <View style={[styles.cover, { width: artSize, height: artSize }]}>
+                {imageUri ? (
+                  <Image source={{ uri: imageUri }} style={styles.coverImg} resizeMode="cover" />
+                ) : (
+                  <Icon name="music-note" size={80} color={colors.muted} />
+                )}
+              </View>
             </View>
             {info}
           </>
@@ -354,7 +370,7 @@ export default function PlayerScreen({ navigation }) {
       {/* Options sheet */}
       <Modal visible={showOptions} transparent animationType="slide" onRequestClose={() => setShowOptions(false)}>
         <View style={styles.modalRoot}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={() => setShowOptions(false)} />
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setShowOptions(false)} focusable={false} accessible={false} />
           <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
             <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
@@ -411,13 +427,13 @@ export default function PlayerScreen({ navigation }) {
       {/* Queue sheet */}
       <Modal visible={showQueue} transparent animationType="slide" onRequestClose={() => { setShowQueue(false); setQueueQuery(''); }}>
         <View style={styles.modalRoot}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={() => { setShowQueue(false); setQueueQuery(''); }} />
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => { setShowQueue(false); setQueueQuery(''); }} focusable={false} accessible={false} />
           <View style={[styles.sheet, styles.queueSheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
             <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
               <Text style={styles.sheetTitle}>Up next</Text>
               <Text style={styles.sheetCount}>{p.queue.length} tracks</Text>
-              <Focusable onPress={() => { setShowQueue(false); setQueueQuery(''); }} hitSlop={10} hasTVPreferredFocus>
+              <Focusable onPress={() => { setShowQueue(false); setQueueQuery(''); }} hitSlop={10} hasTVPreferredFocus={!queueRows.some((row) => row.index === p.index)}>
                 <Ionicons name="close" size={22} color={colors.muted} />
               </Focusable>
             </View>
@@ -459,6 +475,7 @@ export default function PlayerScreen({ navigation }) {
                   <View style={[styles.qItem, active && styles.qItemActive]}>
                     <Focusable
                       style={styles.qMain}
+                      hasTVPreferredFocus={index === p.index}
                       onPress={() => { p.loadIndex(index, true); setShowQueue(false); setQueueQuery(''); }}
                     >
                       {thumb ? (
@@ -498,6 +515,9 @@ const styles = StyleSheet.create({
   topTitle: { flex: 1, textAlign: 'center', color: colors.textDim, fontSize: 12, fontWeight: '700', letterSpacing: 2 },
   content: { paddingHorizontal: 24, paddingTop: 10 },
   contentWide: { paddingHorizontal: 36, paddingTop: 18, maxWidth: 1440, width: '100%', alignSelf: 'center' },
+  // Video: edge-to-edge width on every screen size and orientation.
+  videoContent: { paddingHorizontal: 0, paddingTop: 10 },
+  videoInfo: { paddingHorizontal: 24, width: '100%', maxWidth: 1440, alignSelf: 'center' },
   wideRow: { flexDirection: 'row', alignItems: 'center', gap: 40 },
   wideArt: { flex: 1.05, alignItems: 'center', justifyContent: 'center' },
   wideInfo: { flex: 1 },
@@ -512,7 +532,7 @@ const styles = StyleSheet.create({
     ...cardShadow
   },
   coverImg: { width: '100%', height: '100%' },
-  videoBox: { width: '100%', alignSelf: 'center', aspectRatio: 16 / 9, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: '#000' },
+  videoBox: { width: '100%', alignSelf: 'center', aspectRatio: 16 / 9, borderRadius: 0, overflow: 'hidden', backgroundColor: '#000' },
   video: { width: '100%', height: '100%' },
 
   metaRow: { flexDirection: 'row', alignItems: 'flex-start', marginTop: 28 },

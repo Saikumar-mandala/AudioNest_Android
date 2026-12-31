@@ -9,7 +9,9 @@ import { usePlayer } from '../context/PlayerContext';
 import { apiFetch } from '../api';
 import MediaCard from '../components/MediaCard';
 import Focusable from '../components/Focusable';
+import Select from '../components/Select';
 import { useLayout } from '../useLayout';
+import { useTvFocused } from '../useTvFocus';
 import { colors, radius } from '../theme';
 
 const BOOKMARKS_KEY = 'an:bookmarks';
@@ -37,6 +39,36 @@ const CATEGORIES = [
   { key: 'recentlyadded', label: 'Recently Added', icon: 'add-circle', color: '#4a7a4a' }
 ];
 
+const SORT_OPTIONS = [
+  { value: '', label: 'Default order' },
+  { value: 'newest', label: 'Newest first' },
+  { value: 'oldest', label: 'Oldest first' },
+  { value: 'title', label: 'Title A-Z' },
+  { value: 'title_desc', label: 'Title Z-A' },
+  { value: 'plays', label: 'Most played' },
+  { value: 'rating_desc', label: 'Top rated' },
+  { value: 'last_played', label: 'Recently played' }
+];
+
+function sortList(list, sort) {
+  if (!sort) return list;
+  const titleOf = (m) => String(m?.title || '');
+  const arr = [...list];
+  arr.sort((a, b) => {
+    switch (sort) {
+      case 'oldest': return new Date(a.createdAt || 0) - new Date(b.createdAt || 0);
+      case 'title': return titleOf(a).localeCompare(titleOf(b), undefined, { sensitivity: 'base', numeric: true });
+      case 'title_desc': return titleOf(b).localeCompare(titleOf(a), undefined, { sensitivity: 'base', numeric: true });
+      case 'plays': return Number(b.playCount || 0) - Number(a.playCount || 0);
+      case 'rating_desc': return Number(b.rating || 0) - Number(a.rating || 0);
+      case 'last_played': return new Date(b.lastPlayedAt || 0) - new Date(a.lastPlayedAt || 0);
+      case 'newest':
+      default: return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+    }
+  });
+  return arr;
+}
+
 const GROUP_META = {
   albums: { title: 'Albums', field: 'album', param: 'album', icon: 'albums' },
   artists: { title: 'Artists', field: 'singer', param: 'singer', icon: 'mic' },
@@ -50,9 +82,9 @@ export default function LibraryScreen({ navigation, route }) {
   const { isAdmin } = useAuth();
   const player = usePlayer();
   const insets = useSafeAreaInsets();
-  const { isWide, columns, contentWidth, isTV } = useLayout();
+  const { isWide, isTV, columns, contentWidth, gap } = useLayout();
+  const tvFocused = useTvFocused();
   const cardW = isWide ? 180 : 138;
-  const gap = 14;
   const gridCardW = (contentWidth - 32 - (columns - 1) * gap) / columns;
 
   const [items, setItems] = useState([]);
@@ -69,6 +101,7 @@ export default function LibraryScreen({ navigation, route }) {
   const [yearParam, setYearParam] = useState('');
   const [composerParam, setComposerParam] = useState('');
 
+  const [sort, setSort] = useState('');
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
   const [deleting, setDeleting] = useState(false);
@@ -283,15 +316,17 @@ export default function LibraryScreen({ navigation, route }) {
     else if (cat === 'recentlyplayed') list = items.filter((m) => m.lastPlayedAt).sort((a, b) => new Date(b.lastPlayedAt) - new Date(a.lastPlayedAt));
     else if (cat === 'bookmarks') list = items.filter((m) => bookmarkIds.includes(m._id));
     else if (cat === 'queue') list = player.queue || [];
+    const sortable = showSongs || cat === 'bookmarks';
+    if (sortable && sort) list = sortList(list, sort);
 
     const subtitle = activeFilterLabel();
 
     return (
       <View style={styles.container}>
-        <ScrollView contentContainerStyle={{ paddingTop: 12, paddingBottom: selectionMode ? 96 : 28 }} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.accent} colors={[colors.accent]} />}>
+        <ScrollView key={cat} contentContainerStyle={{ paddingTop: 12, paddingBottom: selectionMode ? 96 : 28 }} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.accent} colors={[colors.accent]} />}>
           <View style={styles.header}>
             <View style={styles.row}>
-              <Focusable style={styles.backBtn} onPress={backToMenu} hitSlop={6}>
+              <Focusable style={styles.backBtn} onPress={backToMenu} hitSlop={6} hasTVPreferredFocus={tvFocused && !(showSongs && list.length > 0)}>
                 <Ionicons name="arrow-back" size={20} color={colors.text} />
               </Focusable>
               <View style={{ flex: 1 }}>
@@ -299,6 +334,12 @@ export default function LibraryScreen({ navigation, route }) {
                 <Text style={styles.sub}>{showSongs ? `${list.length} song${list.length === 1 ? '' : 's'}` : ''}{showSongs && subtitle ? ` • ${subtitle}` : ''}</Text>
               </View>
             </View>
+            {sortable && list.length > 0 && (
+              <View style={styles.sortRow}>
+                <Text style={styles.sortLabel}>Sort</Text>
+                <Select value={sort} onChange={setSort} options={SORT_OPTIONS} style={{ flex: 1, maxWidth: 260 }} />
+              </View>
+            )}
             {showSongs && list.length > 0 && (
               <View style={styles.actionRow}>
                 <Focusable style={styles.actionBtn} onPress={() => playAll(list)}>
@@ -328,7 +369,8 @@ export default function LibraryScreen({ navigation, route }) {
                 renderItem={({ item, index }) => (
                   <MediaCard
                     item={item}
-                    hasPreferredFocus={isTV && index === 0}
+                    hasPreferredFocus={tvFocused && index === 0}
+                    isTV={isTV}
                     width={gridCardW}
                     selectable={selectionMode}
                     selected={selectedIds.includes(item._id)}
@@ -511,7 +553,7 @@ export default function LibraryScreen({ navigation, route }) {
             const count = menuCounts[c.key];
             const queueLabel = c.key === 'queue' ? ((player.queue || []).length === 0 ? 'empty' : String((player.queue || []).length)) : null;
             return (
-              <Focusable key={c.key} style={styles.menuItem} onPress={() => go(c.key)} hasTVPreferredFocus={isTV && idx === 0}>
+              <Focusable key={c.key} style={styles.menuItem} onPress={() => go(c.key)} hasTVPreferredFocus={tvFocused && idx === 0}>
                 <View style={[styles.iconBubble, { backgroundColor: c.color }]}>
                   <Ionicons name={c.icon} size={20} color="#fff" />
                 </View>
@@ -561,6 +603,8 @@ const styles = StyleSheet.create({
   title: { color: colors.text, fontSize: 22, fontWeight: '800' },
   sub: { color: colors.muted, fontSize: 13, marginTop: 2 },
   actionRow: { flexDirection: 'row', gap: 8, marginTop: 10 },
+  sortRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 },
+  sortLabel: { color: colors.muted, fontSize: 12, fontWeight: '700', textTransform: 'uppercase' },
   actionBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 8, borderRadius: radius.pill, backgroundColor: colors.accent },
   actionText: { color: '#fff', fontSize: 13, fontWeight: '700' },
   clearBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 8 },

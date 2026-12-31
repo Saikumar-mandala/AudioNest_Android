@@ -61,7 +61,8 @@
           "recordAudioAndroid": false
         }
       ],
-      "./plugins/withTvBanner"
+      "./plugins/withTvBanner",
+      "./plugins/withTvMediaKeys"
     ],
     "owner": "vijaya_mandala"
   }

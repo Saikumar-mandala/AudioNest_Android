@@ -59,3 +59,15 @@ export function eqSetNormalize(on) {
     nativeModule?.setNormalize?.(!!on);
   } catch {}
 }
+
+// Make a poster image from a local audio or video file. Returns a file path or null.
+export function createMediaPoster(uri) {
+  if (!uri) return null;
+  try {
+    const path = nativeModule?.createPoster?.(String(uri));
+    if (path && typeof path === 'string') {
+      return path.startsWith('file://') ? path : `file://${path}`;
+    }
+  } catch {}
+  return null;
+}

@@ -7,6 +7,9 @@ import { colors, radius } from '../theme';
 export default function Select({ value, onChange, options = [], placeholder = 'Select', style }) {
   const [open, setOpen] = useState(false);
   const selected = options.find((o) => String(o.value) === String(value));
+  const selectedIndex = options.findIndex((o) => String(o.value) === String(value));
+  // Open with focus on the current value, or on the first option.
+  const firstFocusIndex = selectedIndex >= 0 ? selectedIndex : 0;
   return (
     <View style={style}>
       <Focusable style={styles.trigger} onPress={() => setOpen(true)}>
@@ -14,7 +17,13 @@ export default function Select({ value, onChange, options = [], placeholder = 'S
         <Ionicons name="chevron-down" size={16} color={colors.muted} />
       </Focusable>
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable style={styles.backdrop} onPress={() => setOpen(false)}>
+        <View style={styles.backdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setOpen(false)}
+            focusable={false}
+            accessible={false}
+          />
           <View style={styles.sheet}>
             <Text style={styles.sheetTitle}>{placeholder}</Text>
             <FlatList
@@ -26,7 +35,7 @@ export default function Select({ value, onChange, options = [], placeholder = 'S
                 return (
                   <Focusable
                     style={[styles.option, active && styles.optionActive]}
-                    hasTVPreferredFocus={index === 0}
+                    hasTVPreferredFocus={index === firstFocusIndex}
                     onPress={() => { onChange(item.value); setOpen(false); }}
                   >
                     <Text style={[styles.optionText, active && styles.optionTextActive]}>{item.label}</Text>
@@ -36,7 +45,7 @@ export default function Select({ value, onChange, options = [], placeholder = 'S
               }}
             />
           </View>
-        </Pressable>
+        </View>
       </Modal>
     </View>
   );

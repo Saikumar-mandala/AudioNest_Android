@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { DeviceEventEmitter } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { useVideoPlayer } from 'expo-video';
@@ -40,6 +41,8 @@ export function PlayerProvider({ children }) {
   const [crossfade, setCrossfade] = useState(0);
   const [normalize, setNormalize] = useState(false);
   const [gapless, setGapless] = useState(false);
+  const [showControls, setShowControls] = useState(true);
+  const [showEqualizer, setShowEqualizer] = useState(true);
   const [errorMsg, setErrorMsg] = useState(null);
   const [buffered, setBuffered] = useState(0);
   const [eqOn, setEqOnState] = useState(false);
@@ -63,6 +66,7 @@ export function PlayerProvider({ children }) {
   const preloadedRef = useRef(null);
   const loadingSourceRef = useRef(false);
   const lastStatusRef = useRef({ playing: false, currentTime: 0, duration: 0, isBuffering: false });
+  const mediaKeyRef = useRef(null);
 
   const otherAudio = () => (activeAudioRef.current === a0Ref.current ? a1Ref.current : a0Ref.current);
   const srcFor = (item) => downloadsRef.current[item._id] || STREAM_URL(item._id);
@@ -100,6 +104,8 @@ export function PlayerProvider({ children }) {
         if (typeof s.crossfade === 'number') setCrossfade(s.crossfade);
         if (typeof s.normalize === 'boolean') setNormalize(s.normalize);
         if (typeof s.gapless === 'boolean') setGapless(s.gapless);
+        if (typeof s.showControls === 'boolean') setShowControls(s.showControls);
+        if (typeof s.showEqualizer === 'boolean') setShowEqualizer(s.showEqualizer);
         if (typeof s.eqOn === 'boolean') setEqOnState(s.eqOn);
         if (Array.isArray(s.eqBands) && s.eqBands.length === 5) setEqBandsState(s.eqBands.map((v) => clampDb(v)));
         if (typeof s.eqPreset === 'string') setEqPresetState(s.eqPreset);
@@ -109,8 +115,8 @@ export function PlayerProvider({ children }) {
 
   // Persist settings
   useEffect(() => {
-    AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify({ volume, muted, rate, shuffle, repeat, crossfade, normalize, gapless, eqOn, eqBands, eqPreset })).catch(() => {});
-  }, [volume, muted, rate, shuffle, repeat, crossfade, normalize, gapless, eqOn, eqBands, eqPreset]);
+    AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify({ volume, muted, rate, shuffle, repeat, crossfade, normalize, gapless, showControls, showEqualizer, eqOn, eqBands, eqPreset })).catch(() => {});
+  }, [volume, muted, rate, shuffle, repeat, crossfade, normalize, gapless, showControls, showEqualizer, eqOn, eqBands, eqPreset]);
 
   // Persist queue so it survives an app reload.
   useEffect(() => {
@@ -243,32 +249,27 @@ export function PlayerProvider({ children }) {
 
   const preview = (item) => (item ? POSTER_URL(item) || undefined : undefined);
 
-  // Wait for the player duration, then start the track from the beginning.
-  const waitAndStart = (p, token) => {
-    const apply = (attempt = 0) => {
+  // Start a source that was just replaced. The source always starts at 0.
+  // If the player is not ready yet, retry play a few times.
+  const startPlayer = (p, token, shouldPlay) => {
+    const kick = (attempt) => {
       if (token !== loadTokenRef.current) return;
-      if (attempt === 0) {
-        // Give the native player time to replace the old source first.
-        restoreTimerRef.current = setTimeout(() => apply(1), 250);
-        return;
-      }
-      let dur = 0;
-      try { dur = p.duration || 0; } catch {}
-      if (dur > 0 || attempt >= 25) {
-        try {
-          // Always start the new track from the beginning, never from the old position.
+      try {
+        if (attempt === 0) {
           if (p === videoPlayer) p.currentTime = 0; else p.seekTo(0);
-          loadingSourceRef.current = false;
-          if (autoplayRef.current) p.play();
-          autoplayRef.current = true;
-        } catch {
-          loadingSourceRef.current = false;
         }
-        return;
-      }
-      restoreTimerRef.current = setTimeout(() => apply(attempt + 1), 150);
+        if (shouldPlay) p.play();
+      } catch {}
+      loadingSourceRef.current = false;
+      if (!shouldPlay || attempt >= 3) return;
+      restoreTimerRef.current = setTimeout(() => {
+        if (token !== loadTokenRef.current) return;
+        let playing = false;
+        try { playing = !!p.playing; } catch {}
+        if (!playing) kick(attempt + 1);
+      }, 600);
     };
-    apply();
+    kick(0);
   };
 
   // Load the current track.
@@ -295,6 +296,8 @@ export function PlayerProvider({ children }) {
       loadingSourceRef.current = false;
       return;
     }
+    const shouldPlay = autoplayRef.current;
+    autoplayRef.current = true;
 
     (async () => {
       try {
@@ -309,7 +312,7 @@ export function PlayerProvider({ children }) {
           try {
             videoPlayer.metadata = { title: current.title, artist: metaFor(current).artist, artworkUrl: preview(current) };
           } catch {}
-          waitAndStart(videoPlayer, token);
+          startPlayer(videoPlayer, token, shouldPlay);
         } else {
           // Audio track on expo-audio.
           try { videoPlayer.pause(); } catch {}
@@ -331,7 +334,7 @@ export function PlayerProvider({ children }) {
               showSeekForward: true, showSeekBackward: true, showNextTrack: true, showPreviousTrack: true
             });
           } catch {}
-          waitAndStart(active, token);
+          startPlayer(active, token, shouldPlay);
         }
       } catch (e) {
         loadingSourceRef.current = false;
@@ -592,6 +595,21 @@ export function PlayerProvider({ children }) {
     seekTo(((p && p.currentTime) || 0) + s);
   };
 
+  // Hardware media keys from the TV remote (sent by the Android activity).
+  mediaKeyRef.current = (key) => {
+    if (key === 'next') next();
+    else if (key === 'previous') prev();
+    else if (key === 'forward') skip(10);
+    else if (key === 'rewind') skip(-10);
+  };
+
+  useEffect(() => {
+    const sub = DeviceEventEmitter.addListener('androidMediaKey', (key) => {
+      mediaKeyRef.current?.(key);
+    });
+    return () => { try { sub.remove(); } catch {} };
+  }, []);
+
   const retry = () => {
     const c = S.current.current;
     if (!c || c.kind === 'image') return;
@@ -816,6 +834,7 @@ export function PlayerProvider({ children }) {
     duration: status?.duration ?? 0,
     buffering: status?.isBuffering ?? false,
     volume, muted, rate, shuffle, repeat, crossfade, normalize, gapless,
+    showControls, showEqualizer, setShowControls, setShowEqualizer,
     eqOn, eqBands, eqPreset,
     buffered, errorMsg, sleepEnd,
     setSleepTimer, downloads, downloading, downloadProgress, downloadTrack, removeDownloaded,
@@ -824,7 +843,7 @@ export function PlayerProvider({ children }) {
     next, prev, togglePlay, seekTo, skip, retry,
     changeVolume, toggleMute, setRate, cycleRepeat, toggleShuffle,
     setCrossfade, setNormalize, setEqOn, setEqBand, setEqPreset, stop
-  }), [videoPlayer, queue, index, current, status, volume, muted, rate, shuffle, repeat, crossfade, normalize, gapless, eqOn, eqBands, eqPreset, buffered, errorMsg, sleepEnd, downloads, downloading, downloadProgress]);
+  }), [videoPlayer, queue, index, current, status, volume, muted, rate, shuffle, repeat, crossfade, normalize, gapless, showControls, showEqualizer, eqOn, eqBands, eqPreset, buffered, errorMsg, sleepEnd, downloads, downloading, downloadProgress]);
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;
 }

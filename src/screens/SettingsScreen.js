@@ -6,12 +6,14 @@ import { usePlayer } from '../context/PlayerContext';
 import { useAuth } from '../context/AuthContext';
 import Focusable from '../components/Focusable';
 import EqualizerPanel from '../components/EqualizerPanel';
+import { useTvFocused } from '../useTvFocus';
 import { colors, radius } from '../theme';
 
 export default function SettingsScreen({ navigation }) {
   const p = usePlayer();
   const insets = useSafeAreaInsets();
   const { user, isAdmin, logout } = useAuth();
+  const tvFocused = useTvFocused();
 
   const Option = ({ label, value, onPress }) => (
     <Focusable style={styles.row} onPress={onPress} activeOpacity={0.8}>
@@ -23,8 +25,8 @@ export default function SettingsScreen({ navigation }) {
     </Focusable>
   );
 
-  const Chip = ({ label, active, onPress }) => (
-    <Focusable style={[styles.chip, active && styles.chipActive]} onPress={onPress}>
+  const Chip = ({ label, active, onPress, preferredFocus }) => (
+    <Focusable style={[styles.chip, active && styles.chipActive]} onPress={onPress} hasTVPreferredFocus={preferredFocus}>
       <Text style={[styles.chipText, active && styles.chipTextActive]}>{label}</Text>
     </Focusable>
   );
@@ -37,8 +39,8 @@ export default function SettingsScreen({ navigation }) {
       <Text style={styles.section}>Crossfade</Text>
       <View style={styles.card}>
         <View style={styles.chips}>
-          {[0, 2, 4, 6, 8].map((v) => (
-            <Chip key={v} label={v === 0 ? 'Off' : `${v}s`} active={p.crossfade === v} onPress={() => p.setCrossfade(v)} />
+          {[0, 2, 4, 6, 8].map((v, idx) => (
+            <Chip key={v} label={v === 0 ? 'Off' : `${v}s`} active={p.crossfade === v} onPress={() => p.setCrossfade(v)} preferredFocus={tvFocused && idx === 0} />
           ))}
         </View>
       </View>
@@ -64,8 +66,19 @@ export default function SettingsScreen({ navigation }) {
         <Option label="Shuffle" value={p.shuffle ? 'On' : 'Off'} onPress={p.toggleShuffle} />
       </View>
 
-      <Text style={styles.section}>Equalizer</Text>
-      <EqualizerPanel />
+      <Text style={styles.section}>Player screen controls</Text>
+      <View style={styles.card}>
+        <Option label="Show player controls" value={p.showControls ? 'On' : 'Off'} onPress={() => p.setShowControls(!p.showControls)} />
+        <View style={styles.divider} />
+        <Option label="Show equalizer" value={p.showEqualizer ? 'On' : 'Off'} onPress={() => p.setShowEqualizer(!p.showEqualizer)} />
+      </View>
+
+      {p.showEqualizer ? (
+        <>
+          <Text style={styles.section}>Equalizer</Text>
+          <EqualizerPanel />
+        </>
+      ) : null}
 
       <Text style={styles.section}>Account</Text>
       <View style={styles.card}>

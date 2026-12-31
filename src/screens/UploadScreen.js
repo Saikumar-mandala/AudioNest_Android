@@ -8,8 +8,10 @@ import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../api';
 import { API_BASE, POSTER_URL } from '../config';
 import { getToken, clearAuth } from '../authStorage';
+import { createMediaPoster } from '../native/audioEq';
 import Focusable from '../components/Focusable';
 import Select from '../components/Select';
+import { useTvFocused } from '../useTvFocus';
 import { colors, radius } from '../theme';
 
 const LANGS = ['English', 'Hindi', 'Telugu', 'Tamil', 'Kannada', 'Malayalam', 'Gujarati', 'Other'];
@@ -17,6 +19,7 @@ const LANGS = ['English', 'Hindi', 'Telugu', 'Tamil', 'Kannada', 'Malayalam', 'G
 export default function UploadScreen({ navigation }) {
   const insets = useSafeAreaInsets();
   const { isAdmin } = useAuth();
+  const tvFocused = useTvFocused();
   const [files, setFiles] = useState([]);
   const [poster, setPoster] = useState(null);
   const [posterFrom, setPosterFrom] = useState('');
@@ -39,6 +42,8 @@ export default function UploadScreen({ navigation }) {
   const [fileStatuses, setFileStatuses] = useState([]);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
+  // Poster made from each file's cover art or video frame, keyed by file URI.
+  const posterCacheRef = React.useRef({});
 
   const loadOptions = async () => {
     const [fl, ps] = await Promise.all([
@@ -99,6 +104,7 @@ export default function UploadScreen({ navigation }) {
     setComposer(''); setYear(''); setLanguageCategory(''); setLanguageOther(''); setTags('');
     setFileStatuses([]);
     setProgress(null);
+    posterCacheRef.current = {};
   };
 
   const uploadOne = (form, token, onProgress) => new Promise((resolve, reject) => {
@@ -143,6 +149,15 @@ export default function UploadScreen({ navigation }) {
         setProgress({ current: i + 1, total: files.length, name: f.name, loaded: completedBytes, totalBytes });
         setFileStatuses((prev) => prev.map((s, idx) => (idx === i ? 'uploading' : s)));
 
+        // When no poster is chosen, make one from the file: cover art for audio
+        // and a frame for video. Each file gets its own poster.
+        let autoPoster = null;
+        const isMediaFile = /^(audio|video)\//.test(f.mimeType || '') || /\.(mp3|m4a|aac|wav|flac|ogg|opus|mp4|mkv|webm|mov|3gp)$/i.test(f.name || '');
+        if (!poster && !posterFrom && isMediaFile) {
+          autoPoster = posterCacheRef.current[f.uri] || createMediaPoster(f.uri);
+          if (autoPoster) posterCacheRef.current[f.uri] = autoPoster;
+        }
+
         const buildForm = () => {
           const form = new FormData();
           form.append('file', { uri: f.uri, name: f.name, type: f.mimeType || 'application/octet-stream' });
@@ -156,6 +171,9 @@ export default function UploadScreen({ navigation }) {
             form.append('posterFrom', posterSourceId);
           } else if (!poster && posterFrom) {
             form.append('posterFrom', posterFrom);
+          } else if (!poster && autoPoster) {
+            const baseName = (f.name || 'poster').replace(/\.[^.]+$/, '') || 'poster';
+            form.append('poster', { uri: autoPoster, name: `${baseName}.jpg`, type: 'image/jpeg' });
           }
           // In bulk mode each file uses its own name as the title.
           if (files.length === 1 && title) form.append('title', title);
@@ -220,7 +238,7 @@ export default function UploadScreen({ navigation }) {
     <ScrollView style={styles.container} contentContainerStyle={[styles.content, { paddingTop: 12 }]} showsVerticalScrollIndicator={false}>
       <Text style={styles.sub}>Add a new song, video, or image to your library.</Text>
 
-      <Focusable style={[styles.pickBtn, files.length && styles.pickBtnActive]} onPress={pickFile}>
+      <Focusable style={[styles.pickBtn, files.length && styles.pickBtnActive]} onPress={pickFile} hasTVPreferredFocus={tvFocused}>
         <Ionicons name={files.length ? 'checkmark-circle' : 'cloud-upload-outline'} size={22} color={files.length ? colors.success : colors.accent} />
         <Text style={[styles.pickText, files.length && styles.pickTextActive]} numberOfLines={1}>
           {files.length ? `${files.length} file(s) selected — tap to add more` : 'Pick files (select many at once)'}

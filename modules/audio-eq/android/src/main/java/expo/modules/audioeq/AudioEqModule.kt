@@ -1,8 +1,12 @@
 package expo.modules.audioeq
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.AudioManager
+import android.media.MediaMetadataRetriever
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -12,9 +16,13 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.File
+import java.io.FileOutputStream
 import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 private const val TAG = "AudioEq"
 
@@ -198,8 +206,64 @@ class AudioEqModule : Module() {
     }
   }
 
+  /**
+   * Makes a poster image from a local audio or video file: the embedded cover
+   * art for audio, or a video frame for video. Returns a local file path, or
+   * an empty string when the file has no picture.
+   */
+  private fun createPoster(uri: String): String {
+    val context = appContext.reactContext ?: return ""
+    val retriever = MediaMetadataRetriever()
+    var bitmap: Bitmap? = null
+    return try {
+      val parsed = Uri.parse(uri)
+      when (parsed.scheme) {
+        "content" -> retriever.setDataSource(context, parsed)
+        "file" -> retriever.setDataSource(parsed.path)
+        null -> retriever.setDataSource(uri)
+        else -> retriever.setDataSource(uri)
+      }
+      val mime = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE) ?: ""
+      if (mime.startsWith("video/")) {
+        bitmap = retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+          ?: retriever.getFrameAtTime()
+      }
+      if (bitmap == null) {
+        val art = retriever.embeddedPicture
+        if (art != null && art.isNotEmpty()) {
+          bitmap = BitmapFactory.decodeByteArray(art, 0, art.size)
+        }
+      }
+      val source = bitmap ?: return ""
+      val maxDim = 720
+      val w = source.width
+      val h = source.height
+      if (w <= 0 || h <= 0) return ""
+      val finalBitmap = if (max(w, h) > maxDim) {
+        val scale = maxDim.toFloat() / max(w, h)
+        Bitmap.createScaledBitmap(source, (w * scale).roundToInt(), (h * scale).roundToInt(), true)
+      } else source
+      val out = File(context.cacheDir, "poster_${System.currentTimeMillis()}.jpg")
+      FileOutputStream(out).use { stream ->
+        finalBitmap.compress(Bitmap.CompressFormat.JPEG, 85, stream)
+      }
+      out.absolutePath
+    } catch (t: Throwable) {
+      Log.w(TAG, "poster extract failed", t)
+      ""
+    } finally {
+      runCatching { retriever.release() }
+      runCatching { bitmap?.recycle() }
+    }
+  }
+
   override fun definition() = ModuleDefinition {
     Name("AudioEq")
+
+    /** Creates a poster image (cover art or video frame) from a local media file. */
+    Function("createPoster") { uri: String ->
+      createPoster(uri)
+    }
 
     OnDestroy {
       enabled = false
