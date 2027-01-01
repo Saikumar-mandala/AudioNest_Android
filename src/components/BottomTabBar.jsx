@@ -3,7 +3,7 @@ import { View, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Focusable from './Focusable';
-import { navigationRef } from '../navigationRef';
+import { navigationRef, getCurrentRouteName, subscribeRoute } from '../navigationRef';
 import { colors } from '../theme';
 
 export const TAB_ROUTES = ['Home', 'Library', 'Settings'];
@@ -18,13 +18,8 @@ const TABS = [
 // highlighted so the user always knows where they are in the app.
 export default function BottomTabBar() {
   const insets = useSafeAreaInsets();
-  const [routeName, setRouteName] = useState(() => navigationRef.current?.getCurrentRoute()?.name || null);
-  useEffect(() => {
-    const unsub = navigationRef.current?.addListener('state', () => {
-      setRouteName(navigationRef.current?.getCurrentRoute()?.name || null);
-    });
-    return () => { if (typeof unsub === 'function') unsub(); };
-  }, []);
+  const [routeName, setRouteName] = useState(() => getCurrentRouteName());
+  useEffect(() => subscribeRoute(setRouteName), []);
   // Hidden on the full-screen player, sign-in screens and edit screen.
   if (!TAB_ROUTES.includes(routeName)) return null;
 

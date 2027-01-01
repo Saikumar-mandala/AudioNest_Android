@@ -70,7 +70,25 @@ export default function SettingsScreen({ navigation }) {
       <View style={styles.card}>
         <Option label="Show player controls" value={p.showControls ? 'On' : 'Off'} onPress={() => p.setShowControls(!p.showControls)} />
         <View style={styles.divider} />
-        <Option label="Show equalizer" value={p.showEqualizer ? 'On' : 'Off'} onPress={() => p.setShowEqualizer(!p.showEqualizer)} />
+        <Option label="Show equalizer panel" value={p.showEqualizer ? 'On' : 'Off'} onPress={() => p.setShowEqualizer(!p.showEqualizer)} />
+        <View style={styles.divider} />
+        <Option label="Bookmark button" value={p.visibleControls?.bookmark !== false ? 'On' : 'Off'} onPress={() => p.toggleControl('bookmark')} />
+        <View style={styles.divider} />
+        <Option label="Shuffle & Repeat" value={p.visibleControls?.shuffleRepeat !== false ? 'On' : 'Off'} onPress={() => p.toggleControl('shuffleRepeat')} />
+        <View style={styles.divider} />
+        <Option label="Skip ±10s buttons" value={p.visibleControls?.skip10 !== false ? 'On' : 'Off'} onPress={() => p.toggleControl('skip10')} />
+        <View style={styles.divider} />
+        <Option label="Playback speed (1x)" value={p.visibleControls?.speed !== false ? 'On' : 'Off'} onPress={() => p.toggleControl('speed')} />
+        <View style={styles.divider} />
+        <Option label="Equalizer shortcut" value={p.visibleControls?.equalizer !== false ? 'On' : 'Off'} onPress={() => p.toggleControl('equalizer')} />
+        <View style={styles.divider} />
+        <Option label="Offline download" value={p.visibleControls?.download !== false ? 'On' : 'Off'} onPress={() => p.toggleControl('download')} />
+        <View style={styles.divider} />
+        <Option label="Video fullscreen" value={p.visibleControls?.fullscreen !== false ? 'On' : 'Off'} onPress={() => p.toggleControl('fullscreen')} />
+        <View style={styles.divider} />
+        <Option label="Video Picture-in-Picture" value={p.visibleControls?.pip !== false ? 'On' : 'Off'} onPress={() => p.toggleControl('pip')} />
+        <View style={styles.divider} />
+        <Option label="Up next preview" value={p.visibleControls?.nextUp !== false ? 'On' : 'Off'} onPress={() => p.toggleControl('nextUp')} />
       </View>
 
       {p.showEqualizer ? (

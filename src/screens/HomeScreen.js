@@ -9,6 +9,8 @@ import { useAuth } from '../context/AuthContext';
 import { usePlayer } from '../context/PlayerContext';
 import { apiFetch } from '../api';
 import MediaCard from '../components/MediaCard';
+import MediaMenuSheet from '../components/MediaMenuSheet';
+import AddToPlaylistSheet from '../components/AddToPlaylistSheet';
 import Select from '../components/Select';
 import Focusable from '../components/Focusable';
 import { useLayout } from '../useLayout';
@@ -65,6 +67,11 @@ export default function HomeScreen({ navigation }) {
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
   const [deleting, setDeleting] = useState(false);
+  const [menuItem, setMenuItem] = useState(null);
+  const [playlistItem, setPlaylistItem] = useState(null);
+  // Quick title filter on TV: jump to items that start with a letter.
+  const [letter, setLetter] = useState('');
+  const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 
   const load = async () => {
     setLoading(true);
@@ -128,19 +135,17 @@ export default function HomeScreen({ navigation }) {
     navigation.navigate('Player');
   };
 
-  // Long press a card to add it to the queue without starting it.
-  const showQueueMenu = (m) => {
-    Alert.alert(m.title || 'Item', 'Queue actions', [
-      { text: 'Play next', onPress: () => player.playNext(m) },
-      { text: 'Add to queue', onPress: () => player.addToQueue(m) },
-      { text: 'Cancel', style: 'cancel' }
-    ]);
-  };
+  // Long press a card (or pick its menu) to add it to the queue or a playlist.
+  const showQueueMenu = (m) => setMenuItem(m);
 
   const clearFilters = () => {
     setQ(''); setKind(''); setFolder(''); setAlbum(''); setSinger('');
-    setTag(''); setYear(''); setComposer(''); setSort('newest');
+    setTag(''); setYear(''); setComposer(''); setSort('newest'); setLetter('');
   };
+
+  const shownItems = letter
+    ? items.filter((m) => String(m.title || '').trim().toUpperCase().startsWith(letter))
+    : items;
 
   const toggleSelectMode = () => {
     setSelectionMode((v) => !v);
@@ -244,6 +249,23 @@ export default function HomeScreen({ navigation }) {
         ) : null}
       </View>
 
+      {isTV ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+          <Focusable style={[styles.chip, !letter && styles.chipActive]} onPress={() => setLetter('')}>
+            <Text style={[styles.chipText, !letter && styles.chipTextActive]}>All</Text>
+          </Focusable>
+          {ALPHABET.map((ch) => (
+            <Focusable
+              key={ch}
+              style={[styles.letterChip, letter === ch && styles.chipActive]}
+              onPress={() => setLetter((cur) => (cur === ch ? '' : ch))}
+            >
+              <Text style={[styles.chipText, letter === ch && styles.chipTextActive]}>{ch}</Text>
+            </Focusable>
+          ))}
+        </ScrollView>
+      ) : null}
+
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
         {KINDS.map((k) => chip(k.value || 'all', k.label, k.icon, kind === k.value, () => setKind(k.value), undefined, tvFocused && items.length === 0 && k.value === ''))}
         {chip('filters', showFilters ? 'Filters on' : 'Filters', 'options-outline', showFilters, () => setShowFilters((v) => !v), styles.chipSoftActive)}
@@ -289,7 +311,7 @@ export default function HomeScreen({ navigation }) {
     <View style={styles.container}>
       <FlatList
         key={`grid-${columns}`}
-        data={items}
+        data={shownItems}
         keyExtractor={(m) => String(m._id)}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -333,6 +355,20 @@ export default function HomeScreen({ navigation }) {
             </View>
           )
         }
+      />
+
+      <MediaMenuSheet
+        visible={!!menuItem}
+        item={menuItem}
+        onClose={() => setMenuItem(null)}
+        onPlayNext={() => player.playNext(menuItem)}
+        onAddToQueue={() => player.addToQueue(menuItem)}
+        onAddToPlaylist={() => setPlaylistItem(menuItem)}
+      />
+      <AddToPlaylistSheet
+        visible={!!playlistItem}
+        item={playlistItem}
+        onClose={() => setPlaylistItem(null)}
       />
 
       {/* Bulk delete action bar */}
@@ -395,6 +431,11 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
   chipSoftActive: { backgroundColor: 'rgba(139,92,246,0.24)', borderColor: colors.accent },
   chipText: { color: colors.textDim, fontSize: 13, fontWeight: '600' },
+  letterChip: {
+    minWidth: 34, alignItems: 'center',
+    paddingHorizontal: 10, paddingVertical: 8, borderRadius: radius.pill,
+    backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border
+  },
   chipTextActive: { color: '#fff' },
   filters: {
     marginTop: 14, padding: 14, gap: 8,

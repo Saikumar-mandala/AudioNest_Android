@@ -20,7 +20,7 @@ import SettingsScreen from './src/screens/SettingsScreen';
 import MiniPlayer from './src/components/MiniPlayer';
 import BottomTabBar from './src/components/BottomTabBar';
 import ErrorBoundary from './src/components/ErrorBoundary';
-import { navigationRef } from './src/navigationRef';
+import { navigationRef, notifyRouteChange } from './src/navigationRef';
 import { colors } from './src/theme';
 
 const Stack = createNativeStackNavigator();
@@ -28,7 +28,11 @@ const Stack = createNativeStackNavigator();
 function Root() {
   return (
     <View style={styles.root}>
-      <NavigationContainer ref={(r) => { navigationRef.current = r; }}>
+      <NavigationContainer
+        ref={(r) => { navigationRef.current = r; }}
+        onReady={notifyRouteChange}
+        onStateChange={notifyRouteChange}
+      >
         <View style={styles.nav}>
           <Stack.Navigator
             screenOptions={{
@@ -40,7 +44,7 @@ function Root() {
             }}
           >
             <Stack.Screen name="Home" component={HomeScreen} options={{ headerShown: false }} />
-            <Stack.Screen name="Library" component={LibraryScreen} options={{ title: 'Library' }} />
+            <Stack.Screen name="Library" component={LibraryScreen} options={{ headerShown: false }} />
             <Stack.Screen name="Player" component={PlayerScreen} options={{ headerShown: false }} />
             <Stack.Screen name="Login" component={LoginScreen} options={{ title: 'Sign in' }} />
             <Stack.Screen name="Register" component={RegisterScreen} options={{ title: 'Sign up' }} />

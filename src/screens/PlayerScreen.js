@@ -10,6 +10,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { usePlayer, formatTime } from '../context/PlayerContext';
 import { useAuth } from '../context/AuthContext';
 import Focusable from '../components/Focusable';
+import AddToPlaylistSheet from '../components/AddToPlaylistSheet';
+import { setSeekFocused } from '../native/audioEq';
+import { loadBookmarks, setBookmark } from '../userLibrary';
 import { POSTER_URL } from '../config';
 import { videoViewRef } from '../videoViewRef';
 import { useLayout } from '../useLayout';
@@ -61,17 +64,64 @@ function SeekBar({ value, max, onChange, activeColor = colors.accent, style, see
   );
 }
 
+// TV remote: D-pad left/right seeks +/-10s while the bar has focus.
+function TvSeekBar({ active, children }) {
+  useEffect(() => () => setSeekFocused(false), []);
+  if (!active) return children;
+  return (
+    <Focusable
+      onFocus={() => setSeekFocused(true)}
+      onBlur={() => setSeekFocused(false)}
+      focusStyle={styles.tvSeekFocus}
+      style={styles.tvSeekWrap}
+      accessible={false}
+    >
+      {children}
+    </Focusable>
+  );
+}
+
 export default function PlayerScreen({ navigation }) {
   const p = usePlayer();
   const { isAdmin } = useAuth();
   const insets = useSafeAreaInsets();
-  const { width, height, isWide } = useLayout();
+  const { width, height, isWide, isTV } = useLayout();
   const tvFocused = useTvFocused();
   const current = p.current;
   const [showQueue, setShowQueue] = useState(false);
   const [queueQuery, setQueueQuery] = useState('');
   const [showOptions, setShowOptions] = useState(false);
+  const [showPlaylist, setShowPlaylist] = useState(false);
   const [bookmarked, setBookmarked] = useState(false);
+  const [videoOverlay, setVideoOverlay] = useState(true);
+  const [videoResize, setVideoResize] = useState('contain');
+  const [seekFlash, setSeekFlash] = useState(null);
+  const overlayTimerRef = useRef(null);
+  const tapTimerRef = useRef(null);
+  const lastTapRef = useRef({ time: 0, side: null });
+  const videoBoxWidthRef = useRef(0);
+
+  const resetOverlayTimer = () => {
+    if (overlayTimerRef.current) clearTimeout(overlayTimerRef.current);
+    if (p.playing) {
+      overlayTimerRef.current = setTimeout(() => setVideoOverlay(false), 3500);
+    }
+  };
+
+  useEffect(() => {
+    if (current?.kind !== 'video') return undefined;
+    if (videoOverlay && p.playing) resetOverlayTimer();
+    else if (overlayTimerRef.current) clearTimeout(overlayTimerRef.current);
+    return () => {
+      if (overlayTimerRef.current) clearTimeout(overlayTimerRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [videoOverlay, p.playing, current?._id]);
+
+  useEffect(() => () => {
+    if (overlayTimerRef.current) clearTimeout(overlayTimerRef.current);
+    if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
+  }, []);
 
   // Hardware back: go back
   useEffect(() => {
@@ -87,8 +137,7 @@ export default function PlayerScreen({ navigation }) {
     setBookmarked(false);
     (async () => {
       try {
-        const raw = await AsyncStorage.getItem(BOOKMARKS_KEY);
-        const saved = raw ? JSON.parse(raw) : [];
+        const saved = await loadBookmarks();
         if (!cancelled && Array.isArray(saved) && current?._id && saved.includes(current._id)) setBookmarked(true);
       } catch {}
     })();
@@ -134,20 +183,186 @@ export default function PlayerScreen({ navigation }) {
   })();
   const toggleBookmark = async () => {
     try {
-      const raw = await AsyncStorage.getItem(BOOKMARKS_KEY);
-      const saved = raw ? JSON.parse(raw) : [];
-      const arr = Array.isArray(saved) ? saved : [];
-      const next = bookmarked ? arr.filter((id) => id !== current._id) : [...arr, current._id];
-      await AsyncStorage.setItem(BOOKMARKS_KEY, JSON.stringify(next));
-      setBookmarked(!bookmarked);
+      const want = !bookmarked;
+      setBookmarked(want);
+      const result = await setBookmark(current._id, want);
+      setBookmarked(!!result);
     } catch {}
   };
-  // Video always uses the full screen width, like a standard video player.
+  // Video always uses the full screen width, like a YouTube-style player.
   // Screen size and wide layout logic only apply to audio.
   const useWide = isWide && !isVideo;
+  const handleVideoTap = (e) => {
+    const x = e.nativeEvent?.locationX ?? 0;
+    const w = videoBoxWidthRef.current || width || 360;
+    const side = x < w / 2 ? 'left' : 'right';
+    const now = Date.now();
+    if (now - lastTapRef.current.time < 280 && lastTapRef.current.side === side) {
+      if (tapTimerRef.current) { clearTimeout(tapTimerRef.current); tapTimerRef.current = null; }
+      lastTapRef.current = { time: 0, side: null };
+      const delta = side === 'left' ? -10 : 10;
+      p.skip(delta);
+      setSeekFlash({ dir: side === 'left' ? 'back' : 'fwd', key: now });
+      setTimeout(() => setSeekFlash((cur) => (cur?.key === now ? null : cur)), 650);
+      if (videoOverlay) resetOverlayTimer();
+      return;
+    }
+    lastTapRef.current = { time: now, side };
+    if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
+    tapTimerRef.current = setTimeout(() => {
+      tapTimerRef.current = null;
+      setVideoOverlay((v) => !v);
+    }, 260);
+  };
+
   const videoBox = (
-    <View style={styles.videoBox}>
-      <VideoView ref={(r) => { videoViewRef.current = r; }} player={p.player} style={styles.video} contentFit="contain" nativeControls={false} />
+    <View
+      style={styles.videoBox}
+      onLayout={(e) => { videoBoxWidthRef.current = e.nativeEvent.layout.width; }}
+    >
+      <VideoView
+        ref={(r) => { videoViewRef.current = r; }}
+        player={p.player}
+        style={styles.video}
+        contentFit={videoResize}
+        nativeControls={false}
+      />
+
+      {/* Tap / double-tap gesture layer */}
+      <Pressable style={StyleSheet.absoluteFill} onPress={handleVideoTap} />
+
+      {/* TV remote: when controls are hidden, OK brings the overlay back. */}
+      {isTV && !videoOverlay ? (
+        <Focusable
+          style={StyleSheet.absoluteFill}
+          onPress={() => { setVideoOverlay(true); resetOverlayTimer(); }}
+          hasTVPreferredFocus={tvFocused}
+          focusStyle={styles.videoCatcherFocus}
+          accessible={false}
+        >
+          <View />
+        </Focusable>
+      ) : null}
+
+      {/* Double-tap seek feedback */}
+      {seekFlash ? (
+        <View
+          pointerEvents="none"
+          style={[styles.seekFlash, seekFlash.dir === 'left' ? styles.seekFlashLeft : styles.seekFlashRight]}
+        >
+          <Icon name={seekFlash.dir === 'left' ? 'rewind-10' : 'fast-forward-10'} size={28} color="#fff" />
+          <Text style={styles.seekFlashText}>{seekFlash.dir === 'left' ? '-10s' : '+10s'}</Text>
+        </View>
+      ) : null}
+
+      {/* Buffering indicator when overlay is hidden */}
+      {p.buffering && !videoOverlay ? (
+        <View pointerEvents="none" style={styles.videoCenterSpinner}>
+          <ActivityIndicator size="large" color={colors.accent} />
+        </View>
+      ) : null}
+
+      {/* YouTube-style controls overlay */}
+      {videoOverlay ? (
+        <View pointerEvents="box-none" style={styles.videoOverlay}>
+          {/* Top overlay */}
+          <View style={styles.ytTopRow}>
+            <Text style={styles.ytTitle} numberOfLines={1}>{current.title}</Text>
+            <Focusable
+              style={styles.ytIconBtn}
+              onPress={() => {
+                setVideoResize((m) => (m === 'contain' ? 'cover' : 'contain'));
+                resetOverlayTimer();
+              }}
+              accessibilityLabel="Toggle video fit"
+            >
+              <Icon name={videoResize === 'contain' ? 'overscan' : 'fit-to-screen-outline'} size={20} color="#fff" />
+            </Focusable>
+            <Focusable
+              style={styles.ytIconBtn}
+              onPress={() => { setShowOptions(true); resetOverlayTimer(); }}
+              accessibilityLabel="Playback options"
+            >
+              <Icon name="cog-outline" size={20} color="#fff" />
+            </Focusable>
+          </View>
+
+          {/* Center playback row */}
+          <View style={styles.ytCenterRow}>
+            <Focusable
+              style={styles.ytSkipBtn}
+              onPress={() => { p.prev(); resetOverlayTimer(); }}
+              accessibilityLabel="Previous"
+            >
+              <Icon name="skip-previous" size={30} color="#fff" />
+            </Focusable>
+            <Focusable
+              style={styles.ytPlayBtn}
+              onPress={() => { p.togglePlay(); resetOverlayTimer(); }}
+              hasTVPreferredFocus={tvFocused}
+              accessibilityLabel={p.playing ? 'Pause' : 'Play'}
+            >
+              {p.buffering ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <Icon name={p.playing ? 'pause' : 'play'} size={34} color="#fff" style={{ marginLeft: p.playing ? 0 : 3 }} />
+              )}
+            </Focusable>
+            <Focusable
+              style={styles.ytSkipBtn}
+              onPress={() => { p.next(); resetOverlayTimer(); }}
+              accessibilityLabel="Next"
+            >
+              <Icon name="skip-next" size={30} color="#fff" />
+            </Focusable>
+          </View>
+
+          {/* Bottom seek + fullscreen row */}
+          <View style={styles.ytBottom}>
+            <View style={styles.ytTimeRow}>
+              <Text style={styles.ytTime}>{formatTime(p.currentTime)} / {formatTime(p.duration)}</Text>
+              <View style={styles.ytBottomBtns}>
+                {p.visibleControls?.speed !== false ? (
+                  <Focusable
+                    style={styles.ytSmallPill}
+                    onPress={() => { setShowOptions(true); resetOverlayTimer(); }}
+                  >
+                    <Text style={styles.ytSmallPillText}>{p.rate}x</Text>
+                  </Focusable>
+                ) : null}
+                {p.visibleControls?.pip !== false ? (
+                  <Focusable
+                    style={styles.ytIconBtn}
+                    onPress={() => { p.togglePip(); resetOverlayTimer(); }}
+                    accessibilityLabel="Picture in picture"
+                  >
+                    <Icon name="picture-in-picture-bottom-right-outline" size={19} color="#fff" />
+                  </Focusable>
+                ) : null}
+                {p.visibleControls?.fullscreen !== false ? (
+                  <Focusable
+                    style={styles.ytIconBtn}
+                    onPress={() => { p.requestFullscreen(); resetOverlayTimer(); }}
+                    accessibilityLabel="Fullscreen"
+                  >
+                    <Icon name="fullscreen" size={22} color="#fff" />
+                  </Focusable>
+                ) : null}
+              </View>
+            </View>
+            <TvSeekBar active={isTV}>
+              <SeekBar
+                value={p.currentTime}
+                max={p.duration}
+                onChange={(v) => { p.seekTo(v); resetOverlayTimer(); }}
+                activeColor="#FF0033"
+                style={styles.ytSeek}
+                seekOnRelease
+              />
+            </TvSeekBar>
+          </View>
+        </View>
+      ) : null}
     </View>
   );
   // On wide screens (TV, tablet landscape) the cover sits next to the controls.
@@ -175,10 +390,12 @@ export default function PlayerScreen({ navigation }) {
               <Text style={styles.ratingText}>{current.rating}/5</Text>
             </View>
           ) : null}
-          {nextTrack ? (
-            <Text style={styles.nextUp} numberOfLines={1}>Up next: {nextTrack.title}</Text>
-          ) : p.shuffle && p.queue.length > 1 ? (
-            <Text style={styles.nextUp} numberOfLines={1}>Shuffle is on</Text>
+          {p.visibleControls?.nextUp !== false ? (
+            nextTrack ? (
+              <Text style={styles.nextUp} numberOfLines={1}>Up next: {nextTrack.title}</Text>
+            ) : p.shuffle && p.queue.length > 1 ? (
+              <Text style={styles.nextUp} numberOfLines={1}>Shuffle is on</Text>
+            ) : null
           ) : null}
         </View>
         {isAdmin ? (
@@ -194,7 +411,9 @@ export default function PlayerScreen({ navigation }) {
 
       {/* Progress */}
       <View style={styles.progressWrap}>
-        <SeekBar value={p.currentTime} max={p.duration} onChange={p.seekTo} seekOnRelease />
+        <TvSeekBar active={isTV}>
+          <SeekBar value={p.currentTime} max={p.duration} onChange={p.seekTo} seekOnRelease />
+        </TvSeekBar>
         <View style={styles.timeRow}>
           <Text style={styles.time}>{formatTime(p.currentTime)}</Text>
           <Text style={styles.time}>{formatTime(p.duration)}</Text>
@@ -205,9 +424,11 @@ export default function PlayerScreen({ navigation }) {
       {p.showControls ? (
         <>
       <View style={[styles.controls, useWide && styles.controlsWide]}>
-        <Focusable onPress={p.toggleShuffle} style={[styles.sideBtn, p.shuffle && styles.sideBtnActive]}>
-          <Icon name="shuffle" size={22} color={p.shuffle ? colors.accent : colors.textDim} />
-        </Focusable>
+        {p.visibleControls?.shuffleRepeat !== false ? (
+          <Focusable onPress={p.toggleShuffle} style={[styles.sideBtn, p.shuffle && styles.sideBtnActive]}>
+            <Icon name="shuffle" size={22} color={p.shuffle ? colors.accent : colors.textDim} />
+          </Focusable>
+        ) : null}
         <Focusable onPress={p.prev} style={styles.skipBtn}>
           <Icon name="skip-previous" size={36} color={colors.text} />
         </Focusable>
@@ -217,30 +438,40 @@ export default function PlayerScreen({ navigation }) {
         <Focusable onPress={p.next} style={styles.skipBtn}>
           <Icon name="skip-next" size={36} color={colors.text} />
         </Focusable>
-        <Focusable onPress={p.cycleRepeat} style={[styles.sideBtn, p.repeat !== 'off' && styles.sideBtnActive]}>
-          <Icon name={p.repeat === 'one' ? 'repeat-once' : 'repeat'} size={22} color={p.repeat !== 'off' ? colors.accent : colors.textDim} />
-        </Focusable>
+        {p.visibleControls?.shuffleRepeat !== false ? (
+          <Focusable onPress={p.cycleRepeat} style={[styles.sideBtn, p.repeat !== 'off' && styles.sideBtnActive]}>
+            <Icon name={p.repeat === 'one' ? 'repeat-once' : 'repeat'} size={22} color={p.repeat !== 'off' ? colors.accent : colors.textDim} />
+          </Focusable>
+        ) : null}
       </View>
 
       {/* Quick actions */}
       <View style={styles.pillRow}>
-        <Focusable style={styles.pill} onPress={() => p.skip(-10)}>
-          <Icon name="rewind-10" size={20} color={colors.text} />
-          <Text style={styles.pillText}>10s</Text>
-        </Focusable>
-        <Focusable style={styles.pill} onPress={() => setShowOptions(true)}>
-          <Icon name="speedometer" size={18} color={colors.text} />
-          <Text style={styles.pillText}>{p.rate}x</Text>
-        </Focusable>
-        <Focusable style={styles.pill} onPress={() => p.skip(10)}>
-          <Icon name="fast-forward-10" size={20} color={colors.text} />
-          <Text style={styles.pillText}>10s</Text>
-        </Focusable>
-        <Focusable style={[styles.pill, bookmarked && styles.pillActive]} onPress={toggleBookmark}>
-          <Ionicons name={bookmarked ? 'bookmark' : 'bookmark-outline'} size={20} color={bookmarked ? colors.accent : colors.text} />
-          <Text style={[styles.pillText, bookmarked && styles.pillTextActive]}>Bookmark</Text>
-        </Focusable>
-        {p.showEqualizer ? (
+        {p.visibleControls?.skip10 !== false ? (
+          <Focusable style={styles.pill} onPress={() => p.skip(-10)}>
+            <Icon name="rewind-10" size={20} color={colors.text} />
+            <Text style={styles.pillText}>10s</Text>
+          </Focusable>
+        ) : null}
+        {p.visibleControls?.speed !== false ? (
+          <Focusable style={styles.pill} onPress={() => setShowOptions(true)}>
+            <Icon name="speedometer" size={18} color={colors.text} />
+            <Text style={styles.pillText}>{p.rate}x</Text>
+          </Focusable>
+        ) : null}
+        {p.visibleControls?.skip10 !== false ? (
+          <Focusable style={styles.pill} onPress={() => p.skip(10)}>
+            <Icon name="fast-forward-10" size={20} color={colors.text} />
+            <Text style={styles.pillText}>10s</Text>
+          </Focusable>
+        ) : null}
+        {p.visibleControls?.bookmark !== false ? (
+          <Focusable style={[styles.pill, bookmarked && styles.pillActive]} onPress={toggleBookmark}>
+            <Ionicons name={bookmarked ? 'bookmark' : 'bookmark-outline'} size={20} color={bookmarked ? colors.accent : colors.text} />
+            <Text style={[styles.pillText, bookmarked && styles.pillTextActive]}>Bookmark</Text>
+          </Focusable>
+        ) : null}
+        {p.showEqualizer && p.visibleControls?.equalizer !== false ? (
           <Focusable
             style={[styles.pill, p.eqOn && styles.pillActive]}
             onPress={() => navigation.navigate('Settings')}
@@ -251,17 +482,21 @@ export default function PlayerScreen({ navigation }) {
         ) : null}
         {isVideo ? (
           <>
-            <Focusable style={styles.pill} onPress={p.requestFullscreen}>
-              <Icon name="fullscreen" size={20} color={colors.text} />
-              <Text style={styles.pillText}>Fullscreen</Text>
-            </Focusable>
-            <Focusable style={styles.pill} onPress={p.togglePip}>
-              <Icon name="picture-in-picture-bottom-right-outline" size={20} color={colors.text} />
-              <Text style={styles.pillText}>PiP</Text>
-            </Focusable>
+            {p.visibleControls?.fullscreen !== false ? (
+              <Focusable style={styles.pill} onPress={p.requestFullscreen}>
+                <Icon name="fullscreen" size={20} color={colors.text} />
+                <Text style={styles.pillText}>Fullscreen</Text>
+              </Focusable>
+            ) : null}
+            {p.visibleControls?.pip !== false ? (
+              <Focusable style={styles.pill} onPress={p.togglePip}>
+                <Icon name="picture-in-picture-bottom-right-outline" size={20} color={colors.text} />
+                <Text style={styles.pillText}>PiP</Text>
+              </Focusable>
+            ) : null}
           </>
         ) : null}
-        {current.kind !== 'image' ? (
+        {current.kind !== 'image' && p.visibleControls?.download !== false ? (
           <Focusable
             style={[styles.pill, p.downloads?.[current._id] && styles.pillActive]}
             onPress={() => (p.downloads?.[current._id] ? p.removeDownloaded(current._id) : p.downloadTrack(current))}
@@ -380,6 +615,22 @@ export default function PlayerScreen({ navigation }) {
               </Focusable>
             </View>
             <ScrollView showsVerticalScrollIndicator={false}>
+              <Text style={styles.optLabel}>Queue</Text>
+              <View style={styles.optActions}>
+                <Focusable style={styles.optActionBtn} onPress={() => { setShowOptions(false); p.playNext(p.current); }}>
+                  <Icon name="playlist-plus" size={18} color={colors.accent} />
+                  <Text style={styles.optActionText}>Play next</Text>
+                </Focusable>
+                <Focusable style={styles.optActionBtn} onPress={() => { setShowOptions(false); p.addToQueue(p.current); }}>
+                  <Icon name="playlist-play" size={18} color={colors.accent} />
+                  <Text style={styles.optActionText}>Add to queue</Text>
+                </Focusable>
+                <Focusable style={styles.optActionBtn} onPress={() => { setShowOptions(false); setShowPlaylist(true); }}>
+                  <Icon name="plus-box-multiple-outline" size={18} color={colors.accent} />
+                  <Text style={styles.optActionText}>Add to playlist</Text>
+                </Focusable>
+              </View>
+
               <Text style={styles.optLabel}>Speed</Text>
               <View style={styles.chips}>
                 {RATES.map((r) => (
@@ -423,6 +674,8 @@ export default function PlayerScreen({ navigation }) {
           </View>
         </View>
       </Modal>
+
+      <AddToPlaylistSheet visible={showPlaylist} item={current} onClose={() => setShowPlaylist(false)} />
 
       {/* Queue sheet */}
       <Modal visible={showQueue} transparent animationType="slide" onRequestClose={() => { setShowQueue(false); setQueueQuery(''); }}>
@@ -532,8 +785,37 @@ const styles = StyleSheet.create({
     ...cardShadow
   },
   coverImg: { width: '100%', height: '100%' },
-  videoBox: { width: '100%', alignSelf: 'center', aspectRatio: 16 / 9, borderRadius: 0, overflow: 'hidden', backgroundColor: '#000' },
+  videoBox: { width: '100%', alignSelf: 'center', aspectRatio: 16 / 9, borderRadius: 0, overflow: 'hidden', backgroundColor: '#000', position: 'relative' },
   video: { width: '100%', height: '100%' },
+  videoCenterSpinner: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  seekFlash: {
+    position: 'absolute', top: '34%', backgroundColor: 'rgba(0,0,0,0.65)',
+    borderRadius: 36, paddingHorizontal: 16, paddingVertical: 10,
+    alignItems: 'center', justifyContent: 'center'
+  },
+  seekFlashLeft: { left: 24 },
+  seekFlashRight: { right: 24 },
+  seekFlashText: { color: '#fff', fontSize: 12, fontWeight: '700', marginTop: 2 },
+  videoOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0,0,0,0.46)',
+    justifyContent: 'space-between',
+    paddingHorizontal: 10,
+    paddingVertical: 8
+  },
+  ytTopRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  ytTitle: { flex: 1, color: '#fff', fontSize: 13, fontWeight: '700', paddingHorizontal: 4 },
+  ytIconBtn: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.35)' },
+  ytCenterRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 28 },
+  ytSkipBtn: { width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.45)' },
+  ytPlayBtn: { width: 58, height: 58, borderRadius: 29, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.65)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)' },
+  ytBottom: { gap: 2 },
+  ytTimeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  ytTime: { color: '#fff', fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  ytBottomBtns: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  ytSmallPill: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 10, backgroundColor: 'rgba(0,0,0,0.45)' },
+  ytSmallPillText: { color: '#fff', fontSize: 11, fontWeight: '700' },
+  ytSeek: { height: 22 },
 
   metaRow: { flexDirection: 'row', alignItems: 'flex-start', marginTop: 28 },
   metaRowWide: { marginTop: 0 },
@@ -599,6 +881,16 @@ const styles = StyleSheet.create({
   sheetTitle: { color: colors.text, fontSize: 17, fontWeight: '700', flex: 1 },
   sheetCount: { color: colors.muted, fontSize: 12, marginRight: 12 },
   optLabel: { color: colors.muted, fontSize: 12, fontWeight: '700', letterSpacing: 0.6, textTransform: 'uppercase', marginTop: 18, marginBottom: 10 },
+  optActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  optActionBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    paddingHorizontal: 12, paddingVertical: 9, borderRadius: radius.pill,
+    backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.border
+  },
+  optActionText: { color: colors.text, fontSize: 13, fontWeight: '600' },
+  tvSeekWrap: { paddingVertical: 4 },
+  tvSeekFocus: { borderColor: colors.accent, outlineColor: colors.accent },
+  videoCatcherFocus: { outlineWidth: 0, shadowOpacity: 0, elevation: 0 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   optChip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: radius.pill, backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.border },
   optChipActive: { backgroundColor: colors.accent, borderColor: colors.accent },

@@ -13,6 +13,17 @@ const PlayerContext = createContext(null);
 
 const SETTINGS_KEY = 'an:player:settings';
 const QUEUE_KEY = 'an:player:queue';
+const DEFAULT_VISIBLE_CONTROLS = {
+  shuffleRepeat: true,
+  skip10: true,
+  speed: true,
+  bookmark: true,
+  equalizer: true,
+  download: true,
+  fullscreen: true,
+  pip: true,
+  nextUp: true
+};
 const clampDb = (v) => Math.max(EQ_MIN_DB, Math.min(EQ_MAX_DB, Math.round(Number(v) || 0)));
 
 export function PlayerProvider({ children }) {
@@ -43,6 +54,7 @@ export function PlayerProvider({ children }) {
   const [gapless, setGapless] = useState(false);
   const [showControls, setShowControls] = useState(true);
   const [showEqualizer, setShowEqualizer] = useState(true);
+  const [visibleControls, setVisibleControls] = useState(DEFAULT_VISIBLE_CONTROLS);
   const [errorMsg, setErrorMsg] = useState(null);
   const [buffered, setBuffered] = useState(0);
   const [eqOn, setEqOnState] = useState(false);
@@ -66,6 +78,9 @@ export function PlayerProvider({ children }) {
   const preloadedRef = useRef(null);
   const loadingSourceRef = useRef(false);
   const lastStatusRef = useRef({ playing: false, currentTime: 0, duration: 0, isBuffering: false });
+  const lastBufferedRef = useRef(0);
+  const countedIdRef = useRef(null);
+  const historyRef = useRef([]);
   const mediaKeyRef = useRef(null);
 
   const otherAudio = () => (activeAudioRef.current === a0Ref.current ? a1Ref.current : a0Ref.current);
@@ -106,6 +121,9 @@ export function PlayerProvider({ children }) {
         if (typeof s.gapless === 'boolean') setGapless(s.gapless);
         if (typeof s.showControls === 'boolean') setShowControls(s.showControls);
         if (typeof s.showEqualizer === 'boolean') setShowEqualizer(s.showEqualizer);
+        if (s.visibleControls && typeof s.visibleControls === 'object') {
+          setVisibleControls({ ...DEFAULT_VISIBLE_CONTROLS, ...s.visibleControls });
+        }
         if (typeof s.eqOn === 'boolean') setEqOnState(s.eqOn);
         if (Array.isArray(s.eqBands) && s.eqBands.length === 5) setEqBandsState(s.eqBands.map((v) => clampDb(v)));
         if (typeof s.eqPreset === 'string') setEqPresetState(s.eqPreset);
@@ -115,8 +133,8 @@ export function PlayerProvider({ children }) {
 
   // Persist settings
   useEffect(() => {
-    AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify({ volume, muted, rate, shuffle, repeat, crossfade, normalize, gapless, showControls, showEqualizer, eqOn, eqBands, eqPreset })).catch(() => {});
-  }, [volume, muted, rate, shuffle, repeat, crossfade, normalize, gapless, showControls, showEqualizer, eqOn, eqBands, eqPreset]);
+    AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify({ volume, muted, rate, shuffle, repeat, crossfade, normalize, gapless, showControls, showEqualizer, visibleControls, eqOn, eqBands, eqPreset })).catch(() => {});
+  }, [volume, muted, rate, shuffle, repeat, crossfade, normalize, gapless, showControls, showEqualizer, visibleControls, eqOn, eqBands, eqPreset]);
 
   // Persist queue so it survives an app reload.
   useEffect(() => {
@@ -128,19 +146,53 @@ export function PlayerProvider({ children }) {
     getDownloads().then((m) => { downloadsRef.current = m || {}; setDownloadsState(m || {}); }).catch(() => {});
   }, []);
 
-  const downloadTrack = async (item) => {
-    if (!item?._id || downloading) return;
-    setDownloading(item._id);
-    setDownloadProgress(0);
+  // Download queue: one track at a time in the background. Used by single
+  // downloads and by "Download all" on a playlist or album.
+  const downloadQueueRef = useRef([]);
+  const downloadBusyRef = useRef(false);
+  const runDownloadQueue = async () => {
+    if (downloadBusyRef.current) return;
+    downloadBusyRef.current = true;
     try {
-      const map = await downloadMedia(item, (p) => setDownloadProgress(p));
-      setDownloadsState(map);
-    } catch (e) {
-      setErrorMsg(e.message || 'Download failed.');
+      while (downloadQueueRef.current.length) {
+        const item = downloadQueueRef.current.shift();
+        if (!item?._id || item.kind === 'image') continue;
+        if (downloadsRef.current[item._id]) continue;
+        setDownloading(item._id);
+        setDownloadProgress(0);
+        try {
+          const map = await downloadMedia(item, (p) => setDownloadProgress(p));
+          downloadsRef.current = map;
+          setDownloadsState(map);
+        } catch (e) {
+          setErrorMsg(e.message || 'Download failed.');
+        }
+      }
     } finally {
+      downloadBusyRef.current = false;
       setDownloading(null);
       setDownloadProgress(0);
     }
+  };
+  const downloadTrack = (item) => {
+    if (!item?._id) return;
+    if (downloadBusyRef.current) {
+      if (!downloadQueueRef.current.some((x) => x._id === item._id)) downloadQueueRef.current.push(item);
+      return;
+    }
+    downloadQueueRef.current.push(item);
+    runDownloadQueue();
+  };
+  // Add many tracks to the download queue (playlist / album "Download all").
+  const downloadAll = (items) => {
+    const list = (items || []).filter((m) => m?._id && m.kind !== 'image');
+    if (!list.length) return;
+    for (const m of list) {
+      if (!downloadsRef.current[m._id] && !downloadQueueRef.current.some((x) => x._id === m._id)) {
+        downloadQueueRef.current.push(m);
+      }
+    }
+    runDownloadQueue();
   };
   const removeDownloaded = async (id) => {
     try {
@@ -235,10 +287,20 @@ export function PlayerProvider({ children }) {
       if (changed) {
         lastStatusRef.current = next;
         setStatus({ playing: next.playing, currentTime: next.currentTime, duration: next.duration, isBuffering: next.isBuffering });
+        if (next.playing) {
+          const c = S.current.current;
+          if (c?._id && countedIdRef.current !== c._id) {
+            countedIdRef.current = c._id;
+            apiFetch(`/api/media/${c._id}/play`, { method: 'POST' }).catch(() => {});
+          }
+        }
       }
       try {
         const b = p.bufferedPosition || 0;
-        if (Math.abs(b - buffered) > 0.5) setBuffered(b);
+        if (Math.abs(b - lastBufferedRef.current) > 0.5) {
+          lastBufferedRef.current = b;
+          setBuffered(b);
+        }
       } catch {}
     };
     write();
@@ -342,10 +404,6 @@ export function PlayerProvider({ children }) {
         setErrorMsg('Cannot play this media right now.');
       }
     })();
-
-    if (current?._id && autoplayRef.current) {
-      apiFetch(`/api/media/${current._id}/play`, { method: 'POST' }).catch(() => {});
-    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current?._id]);
 
@@ -403,6 +461,7 @@ export function PlayerProvider({ children }) {
       i = 0;
     }
     clearFade();
+    historyRef.current = [];
     swappedIdRef.current = null;
     preloadedRef.current = null;
     autoplayRef.current = true;
@@ -417,6 +476,7 @@ export function PlayerProvider({ children }) {
     if (!q.length) return;
     if (opts.shuffle) q.sort(() => Math.random() - 0.5);
     clearFade();
+    historyRef.current = [];
     swappedIdRef.current = null;
     preloadedRef.current = null;
     autoplayRef.current = true;
@@ -514,6 +574,7 @@ export function PlayerProvider({ children }) {
   };
 
   const next = () => {
+    if (S.current.shuffle) historyRef.current.push(S.current.index);
     const n = pickNextIndex(false);
     if (n >= 0) goTo(n);
   };
@@ -529,11 +590,17 @@ export function PlayerProvider({ children }) {
     } catch {}
     const { queue: q, index: i, repeat: r, shuffle: sh } = S.current;
     if (!q.length) return;
-    let n = i - 1;
     if (sh && q.length > 1) {
-      n = i;
-      while (n === i) n = Math.floor(Math.random() * q.length);
-    } else if (n < 0) {
+      const prevIdx = historyRef.current.pop();
+      if (prevIdx != null && prevIdx >= 0 && prevIdx < q.length) {
+        goTo(prevIdx);
+      } else {
+        goTo(i);
+      }
+      return;
+    }
+    let n = i - 1;
+    if (n < 0) {
       n = r === 'all' ? q.length - 1 : 0;
     }
     goTo(n);
@@ -597,7 +664,11 @@ export function PlayerProvider({ children }) {
 
   // Hardware media keys from the TV remote (sent by the Android activity).
   mediaKeyRef.current = (key) => {
-    if (key === 'next') next();
+    if (key === 'playPause') togglePlay();
+    else if (key === 'play') { try { getActive()?.play(); } catch {} }
+    else if (key === 'pause') pause();
+    else if (key === 'stop') stop();
+    else if (key === 'next') next();
     else if (key === 'previous') prev();
     else if (key === 'forward') skip(10);
     else if (key === 'rewind') skip(-10);
@@ -730,6 +801,7 @@ export function PlayerProvider({ children }) {
     } catch {}
     swappedIdRef.current = null;
     preloadedRef.current = null;
+    historyRef.current = [];
     setQueue([]);
     setIndex(-1);
     setCurrent(null);
@@ -768,12 +840,14 @@ export function PlayerProvider({ children }) {
       activeAudioRef.current = to;
       preloadedRef.current = null;
       swappedIdRef.current = nextItem._id;
+      if (S.current.shuffle) historyRef.current.push(S.current.index);
       S.current.index = n;
       S.current.current = nextItem;
       setIndex(n);
       setCurrent(nextItem);
       return;
     }
+    if (S.current.shuffle) historyRef.current.push(S.current.index);
     goTo(n);
   };
 
@@ -834,6 +908,10 @@ export function PlayerProvider({ children }) {
     if (sleepTimerRef.current) clearTimeout(sleepTimerRef.current);
   }, []);
 
+  const toggleControl = (key) => {
+    setVisibleControls((prev) => ({ ...prev, [key]: !(prev?.[key] !== false) }));
+  };
+
   const value = useMemo(() => ({
     player: videoPlayer,
     queue, index, current, status,
@@ -842,16 +920,16 @@ export function PlayerProvider({ children }) {
     duration: status?.duration ?? 0,
     buffering: status?.isBuffering ?? false,
     volume, muted, rate, shuffle, repeat, crossfade, normalize, gapless,
-    showControls, showEqualizer, setShowControls, setShowEqualizer,
+    showControls, showEqualizer, visibleControls, setShowControls, setShowEqualizer, toggleControl,
     eqOn, eqBands, eqPreset,
     buffered, errorMsg, sleepEnd,
-    setSleepTimer, downloads, downloading, downloadProgress, downloadTrack, removeDownloaded,
+    setSleepTimer, downloads, downloading, downloadProgress, downloadTrack, downloadAll, removeDownloaded,
     playItem, playAll, playKind, playNext, addToQueue, removeFromQueue,
     loadIndex, pause, preloadNext, requestFullscreen, togglePip, toggleGapless,
     next, prev, togglePlay, seekTo, skip, retry,
     changeVolume, toggleMute, setRate, cycleRepeat, toggleShuffle,
     setCrossfade, setNormalize, setEqOn, setEqBand, setEqPreset, updateMediaItem, stop
-  }), [videoPlayer, queue, index, current, status, volume, muted, rate, shuffle, repeat, crossfade, normalize, gapless, showControls, showEqualizer, eqOn, eqBands, eqPreset, buffered, errorMsg, sleepEnd, downloads, downloading, downloadProgress]);
+  }), [videoPlayer, queue, index, current, status, volume, muted, rate, shuffle, repeat, crossfade, normalize, gapless, showControls, showEqualizer, visibleControls, eqOn, eqBands, eqPreset, buffered, errorMsg, sleepEnd, downloads, downloading, downloadProgress]);
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;
 }

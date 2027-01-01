@@ -5,20 +5,15 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useEffect, useState } from 'react';
 import Focusable from './Focusable';
 import { usePlayer } from '../context/PlayerContext';
-import { navigationRef } from '../navigationRef';
+import { navigationRef, getCurrentRouteName, subscribeRoute } from '../navigationRef';
 import { POSTER_URL } from '../config';
 import { colors, radius } from '../theme';
 
 export default function MiniPlayer() {
   const p = usePlayer();
   const insets = useSafeAreaInsets();
-  const [routeName, setRouteName] = useState(() => navigationRef.current?.getCurrentRoute()?.name || null);
-  useEffect(() => {
-    const unsub = navigationRef.current?.addListener('state', () => {
-      setRouteName(navigationRef.current?.getCurrentRoute()?.name || null);
-    });
-    return () => { if (typeof unsub === 'function') unsub(); };
-  }, []);
+  const [routeName, setRouteName] = useState(() => getCurrentRouteName());
+  useEffect(() => subscribeRoute(setRouteName), []);
   if (!p.current || routeName === 'Player') return null;
   const c = p.current;
   // The bottom tab bar shows on main sections and handles the bottom inset.

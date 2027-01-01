@@ -60,6 +60,13 @@ export function eqSetNormalize(on) {
   } catch {}
 }
 
+// Tell Android that a TV seek bar has focus, so D-pad left/right seeks.
+export function setSeekFocused(on) {
+  try {
+    nativeModule?.setSeekFocused?.(!!on);
+  } catch {}
+}
+
 // Make a poster image from a local audio or video file. Returns a file path or null.
 export function createMediaPoster(uri) {
   if (!uri) return null;

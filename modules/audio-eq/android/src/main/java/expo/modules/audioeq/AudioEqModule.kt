@@ -26,6 +26,11 @@ import kotlin.math.roundToInt
 
 private const val TAG = "AudioEq"
 
+// Set from JS while a TV seek bar has focus. MainActivity reads this to turn
+// D-pad left/right into seek events instead of moving focus away.
+@Volatile
+var seekFocused: Boolean = false
+
 // The five bands the app UI shows, in Hz. They match the web equalizer.
 private val UI_BANDS = doubleArrayOf(60.0, 230.0, 910.0, 3600.0, 14000.0)
 private val UI_BANDS_LOG = DoubleArray(UI_BANDS.size) { ln(UI_BANDS[it]) }
@@ -54,7 +59,7 @@ class AudioEqModule : Module() {
   private val playerListener = object : Player.Listener {
     override fun onAudioSessionIdChanged(audioSessionId: Int) {
       // Android calls this on the player thread. Run all effect work on the main thread.
-      main.post { if (enabled) attachSession(audioSessionId) }
+      main.post { if (enabled || normalize) attachSession(audioSessionId) }
     }
   }
 
@@ -138,6 +143,7 @@ class AudioEqModule : Module() {
   }
 
   private fun watch(exo: ExoPlayer) {
+    watched.removeAll { it.get() == null }
     if (watched.any { it.get() === exo }) return
     watched.add(WeakReference(exo))
     runCatching { exo.addListener(playerListener) }
@@ -181,6 +187,35 @@ class AudioEqModule : Module() {
       }
     } catch (t: Throwable) {
       Log.w(TAG, "player scan failed", t)
+    }
+    scanAudio()
+  }
+
+  /**
+   * Finds the live players in expo-audio's AudioModule registry. The app plays
+   * audio tracks with expo-audio, so the equalizer and loudness enhancer must
+   * attach to those sessions too. Reflection is used so this module does not
+   * depend on expo-audio's Kotlin API.
+   */
+  private fun scanAudio() {
+    try {
+      val audioModule = appContext.registry.getModule("ExpoAudio") ?: return
+      val field = audioModule.javaClass.getDeclaredField("players")
+      field.isAccessible = true
+      val map = field.get(audioModule) as? Map<*, *> ?: return
+      for (value in map.values.toList()) {
+        if (value == null) continue
+        val exo = runCatching {
+          value.javaClass.getMethod("getPlayer").invoke(value) as? ExoPlayer
+        }.getOrNull() ?: continue
+        watch(exo)
+        if (enabled || normalize) {
+          val sessionId = runCatching { exo.audioSessionId }.getOrDefault(C.AUDIO_SESSION_ID_UNSET)
+          if (sessionId != C.AUDIO_SESSION_ID_UNSET) attachSession(sessionId)
+        }
+      }
+    } catch (t: Throwable) {
+      Log.w(TAG, "audio player scan failed", t)
     }
   }
 
@@ -326,6 +361,11 @@ class AudioEqModule : Module() {
     /** Number of effects that are attached to a live audio session (for diagnostics). */
     Function("getActiveSessionCount") {
       effects.size
+    }
+
+    /** Lets a TV seek bar tell the native side that D-pad left/right should seek. */
+    Function("setSeekFocused") { on: Boolean ->
+      seekFocused = on
     }
   }
 }

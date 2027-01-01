@@ -65,6 +65,7 @@ const styles = StyleSheet.create({
     outlineStyle: 'solid',
     outlineColor: '#FFFFFF',
     outlineOffset: 2,
+    transform: [{ scale: 1.03 }],
     shadowColor: colors.accent,
     shadowOpacity: 0.95,
     shadowRadius: 14,
